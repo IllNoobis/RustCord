@@ -85,7 +85,7 @@ enum Pill {
 
 /// One of the header's pill tabs, with an optional red count badge.
 fn pill(ui: &mut Ui, t: &Theme, label: &str, kind: Pill, badge: usize) -> Response {
-    let galley = ui.painter().layout_no_wrap(crate::i18n::tr(label).to_string(), FontId::proportional(16.0), Color32::PLACEHOLDER);
+    let galley = ui.painter().layout_no_wrap(crate::i18n::tr(label).to_string(), crate::style::medium(16.0), Color32::PLACEHOLDER);
     let badge_g = (badge > 0).then(|| ui.painter().layout_no_wrap(badge.to_string(), strong(12.0), Color32::WHITE));
     let badge_w = badge_g.as_ref().map_or(0.0, |g| (g.size().x + 9.0).max(16.0));
     let w = 24.0 + galley.size().x + if badge_w > 0.0 { badge_w + 8.0 } else { 0.0 };
@@ -109,21 +109,32 @@ fn pill(ui: &mut Ui, t: &Theme, label: &str, kind: Pill, badge: usize) -> Respon
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A round 36px action button (message, more, accept, …). `tint` colours
-/// the glyph on hover (green accept, red ignore).
-fn round_button(ui: &mut Ui, t: &Theme, center: egui::Pos2, id: egui::Id, glyph: Option<&str>, tip: &str, tint: Option<Color32>) -> Response {
+/// A round 36px action button (message, more, accept, …) with a 20px icon,
+/// like Discord's `actionButton`: --background-base-lower, and the darker
+/// --background-base-lowest while its row is hovered. `tint` colours the
+/// glyph on hover (green accept, red ignore).
+#[allow(clippy::too_many_arguments)]
+fn round_button(ui: &mut Ui, t: &Theme, center: egui::Pos2, id: egui::Id, glyph: Option<&str>, tip: &str, tint: Option<Color32>, row_hovered: bool) -> Response {
     let r = Rect::from_center_size(center, vec2(36.0, 36.0));
     let b = ui.interact(r, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-    ui.painter().circle_filled(center, 18.0, t.bg_secondary);
-    let color = if b.hovered() { tint.unwrap_or(t.interactive_hover) } else { t.interactive_normal };
+    let fill = if row_hovered { t.bg_secondary } else { t.bg_primary };
+    ui.painter().circle_filled(center, 18.0, fill);
+    if b.is_pointer_button_down_on() {
+        ui.painter().circle_filled(center, 18.0, t.controls.hover);
+    }
+    let color = match () {
+        _ if b.is_pointer_button_down_on() && tint.is_none() => t.interactive_active,
+        _ if b.hovered() => tint.unwrap_or(t.interactive_hover),
+        _ => t.interactive_normal,
+    };
     match glyph {
         Some(g) => {
-            ui.painter().text(center, Align2::CENTER_CENTER, g, icon_font(17.0), color);
+            ui.painter().text(center, Align2::CENTER_CENTER, g, icon_font(20.0), color);
         }
-        // Vertical "more" dots.
+        // MoreVerticalIcon: three dots, r 2 at y 4/12/20 of 24.
         None => {
-            for dy in [-5.0, 0.0, 5.0] {
-                ui.painter().circle_filled(center + vec2(0.0, dy), 1.8, color);
+            for dy in [-1.0, 0.0, 1.0] {
+                ui.painter().circle_filled(center + vec2(0.0, dy * 20.0 / 3.0), 20.0 / 12.0, color);
             }
         }
     }
@@ -250,7 +261,7 @@ impl RustCord {
                 ui.painter().hline(full.x_range(), full.bottom() - 0.5, Stroke::new(1.0_f32, t.border_subtle));
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.label(RichText::new(icon::PEOPLE).font(icon_font(20.0)).color(t.text_muted));
+                    ui.label(RichText::new(icon::FRIENDS).font(icon_font(20.0)).color(t.text_muted));
                     ui.label(RichText::new(crate::i18n::tr("Friends")).font(strong(16.0)).color(t.header_primary));
                     let (dot, _) = ui.allocate_exact_size(vec2(12.0, 32.0), Sense::hover());
                     ui.painter().circle_filled(dot.center(), 2.0, t.interactive_muted);
@@ -344,15 +355,18 @@ impl RustCord {
                         .fill(Color32::from_black_alpha(31))
                         .stroke(Stroke::new(1.0_f32, overlay(0.2)))
                         .rounding(8.0)
-                        .inner_margin(Margin { left: 12.0, right: 12.0, top: 9.0, bottom: 9.0 })
+                        .inner_margin(Margin { left: 12.0, right: 12.0, top: 0.0, bottom: 0.0 })
                         .show(ui, |ui| {
                             ui.set_width(w - 26.0);
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(icon::SEARCH).font(icon_font(15.0)).color(t.text_muted));
-                                ui.add_space(4.0);
+                            // 40px with the 1px border, like Discord's.
+                            ui.set_height(38.0);
+                            ui.horizontal_centered(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                ui.label(RichText::new(icon::SEARCH).font(icon_font(16.0)).color(t.text_muted));
                                 let field = egui::TextEdit::singleline(&mut self.friends_search)
                                     .id(egui::Id::new("friends_search_edit"))
                                     .frame(false)
+                                    .margin(Margin::symmetric(2.0, 2.0))
                                     .hint_text(RichText::new(crate::i18n::tr("Search")).color(t.text_muted))
                                     .font(FontId::proportional(16.0))
                                     .desired_width(ui.available_width() - 24.0);
@@ -488,35 +502,35 @@ impl RustCord {
         let busy = self.relationship_pending(row.id) && row.kind != 1;
         if busy {
             let c = center(if row.kind == 3 { 0.5 } else { 0.0 });
-            ui.painter().circle_filled(c, 18.0, t.bg_secondary);
+            ui.painter().circle_filled(c, 18.0, if hovered { t.bg_secondary } else { t.bg_primary });
             egui::Spinner::new().size(18.0).color(t.interactive_normal).paint_at(ui, Rect::from_center_size(c, vec2(18.0, 18.0)));
         }
         match row.kind {
             _ if busy => {}
             1 => {
-                let more = round_button(ui, t, center(0.0), id(0), None, "More", None);
+                let more = round_button(ui, t, center(0.0), id(0), None, "More", None, hovered);
                 if more.clicked() {
                     action = Some(FriendAction::Menu(row.id, more.rect.left_bottom() + vec2(0.0, 4.0)));
                 }
-                if round_button(ui, t, center(1.0), id(1), Some(icon::MESSAGE), "Message", None).clicked() {
+                if round_button(ui, t, center(1.0), id(1), Some(icon::CHAT), "Message", None, hovered).clicked() {
                     action = Some(FriendAction::Message(row.id));
                 }
             }
             3 => {
-                if round_button(ui, t, center(0.0), id(0), Some(icon::CLOSE), "Ignore", Some(t.danger)).clicked() {
+                if round_button(ui, t, center(0.0), id(0), Some(icon::CLOSE), "Ignore", Some(t.danger), hovered).clicked() {
                     action = Some(FriendAction::Remove(row.id));
                 }
-                if round_button(ui, t, center(1.0), id(1), Some(icon::CHECK), crate::i18n::tr("Accept"), green).clicked() {
+                if round_button(ui, t, center(1.0), id(1), Some(icon::CHECK), crate::i18n::tr("Accept"), green, hovered).clicked() {
                     action = Some(FriendAction::Accept(row.id));
                 }
             }
             4 => {
-                if round_button(ui, t, center(0.0), id(0), Some(icon::CLOSE), crate::i18n::tr("Cancel"), Some(t.danger)).clicked() {
+                if round_button(ui, t, center(0.0), id(0), Some(icon::CLOSE), crate::i18n::tr("Cancel"), Some(t.danger), hovered).clicked() {
                     action = Some(FriendAction::Remove(row.id));
                 }
             }
             _ => {
-                if round_button(ui, t, center(0.0), id(0), Some(icon::CLOSE), "Unblock", Some(t.danger)).clicked() {
+                if round_button(ui, t, center(0.0), id(0), Some(icon::CLOSE), "Unblock", Some(t.danger), hovered).clicked() {
                     action = Some(FriendAction::Remove(row.id));
                 }
             }

@@ -1522,6 +1522,8 @@ pub mod icon {
     pub const STICKER_SMALL: &str = "\u{F1028}";
     /// CrownIcon: the group owner in a group DM's member list.
     pub const CROWN: &str = "\u{F1029}";
+    /// ChatIcon (solid bubble): the Message button on a friends-list row.
+    pub const CHAT: &str = "\u{F102A}";
     pub const INVITE: &str = "\u{E8FA}";
     pub const MIC_OFF: &str = "\u{F781}";
     pub const DEAFENED: &str = "\u{F100F}";

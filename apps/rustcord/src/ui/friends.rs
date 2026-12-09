@@ -414,14 +414,15 @@ impl RustCord {
                     if tab == FriendsTab::Pending && received > 0 || tab != FriendsTab::Pending {
                         section(ui, title(if tab == FriendsTab::Pending { received } else { rows.len() }));
                     }
-                    let mut prev_hovered = true;
+                    // Discord draws a divider above every row, the first one too.
+                    let mut prev_hovered = false;
                     for (i, row) in rows.iter().enumerate() {
                         if tab == FriendsTab::Pending && row.kind == 4 && (i == 0 || rows[i - 1].kind != 4) {
                             if i > 0 {
                                 ui.add_space(8.0);
                             }
                             section(ui, crate::i18n::trf("Sent — {n}", &[("n", &(rows.len() - received))]));
-                            prev_hovered = true;
+                            prev_hovered = false;
                         }
                         let (a, hovered) = self.friend_row(ui, &t, row, prev_hovered);
                         prev_hovered = hovered;
@@ -450,7 +451,7 @@ impl RustCord {
         if hovered {
             ui.painter().rect_filled(rect, 8.0, t.bg_hover);
         } else if !prev_hovered {
-            ui.painter().hline(rect.left() + 10.0..=rect.right() - 10.0, rect.top() + 0.5, Stroke::new(1.0_f32, overlay(0.12)));
+            ui.painter().hline(rect.left() + 16.0..=rect.right() - 10.0, rect.top() + 0.5, Stroke::new(1.0_f32, overlay(0.12)));
         }
         let status = self.store.status_of(row.id).to_string();
         let av = Rect::from_min_size(pos2(rect.left() + 10.0, rect.center().y - 16.0), vec2(32.0, 32.0));

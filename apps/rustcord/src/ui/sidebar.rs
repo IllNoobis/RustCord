@@ -605,6 +605,13 @@ impl RustCord {
         let mut drag_start: Option<RailDrag> = None;
         // No tooltips while a server or folder is being dragged.
         let dragging = self.rail_drag.is_some();
+        // BetterFolders: with the column on, an open folder's servers move out
+        // of the rail into it (`folder_bar`), unless told to keep them here.
+        let bf_column = self
+            .rencord
+            .enabled(rencord::plugins::better_folders::ID)
+            .is_some_and(|p| rencord::plugins::better_folders::shows_column(&p.settings));
+        let bf_inline = !bf_column || self.rencord.enabled(rencord::plugins::better_folders::ID).is_some_and(|p| rencord::plugins::better_folders::keeps_icons(&p.settings));
 
         // Layout: folders from settings-proto if RustCord has them, else READY order.
         let mut layout: Vec<(Option<u64>, Option<String>, Option<u32>, Vec<Id>)> = self
@@ -788,7 +795,8 @@ impl RustCord {
                         if r.clicked() {
                             toggle_folder = Some(fid);
                         }
-                        for g in ids {
+                        // Drawn in the BetterFolders column instead, when it's on.
+                        for g in ids.iter().filter(|_| bf_inline) {
                             let shown = next_row(ui);
                             let (url, gname) = if shown { icon_for(&self.store, *g) } else { (None, String::new()) };
                             let mentions = self.store.guild_mentions(*g);
@@ -895,13 +903,10 @@ impl RustCord {
             state.store(ui.ctx(), scroll.id);
         }
         if let Some(f) = toggle_folder {
-            if !self.expanded_folders.remove(&f) {
-                self.expanded_folders.insert(f);
-            }
-            crate::features::save_open_folders(self.config_dir.as_deref(), &self.expanded_folders);
+            self.toggle_folder_state(f);
         }
         if let Some(g) = clicked {
-            self.select_guild(g);
+            self.pick_guild(g);
         }
         if let Some((g, at)) = guild_menu_at {
             self.open_guild_menu(g, at);
@@ -920,6 +925,140 @@ impl RustCord {
             let guilds: Vec<Id> = self.store.guilds.keys().copied().filter(|g| self.store.guild_unread(*g)).collect();
             self.mark_guilds_read(&guilds);
         }
+    }
+
+    /// Vencord's BetterFolders column: the servers of every open folder, in a
+    /// list of their own beside the server list. Each open folder keeps a tile
+    /// above its servers unless the setting says otherwise.
+    pub fn folder_bar(&mut self, ui: &mut Ui) {
+        let t = self.theme.clone();
+        let mut clicked: Option<Option<Id>> = None;
+        let mut toggle_folder: Option<u64> = None;
+        let mut guild_menu_at: Option<(Id, egui::Pos2)> = None;
+
+        // The open folders, in the order the server list shows them.
+        let folders: Vec<(u64, String, Option<u32>, Vec<Id>)> = self
+            .store
+            .folders
+            .iter()
+            .filter(|f| f.id.is_some_and(|id| self.expanded_folders.contains(&id)))
+            .map(|f| {
+                (
+                    f.id.unwrap_or_default(),
+                    f.name.clone().unwrap_or_else(|| crate::i18n::tr("Server Folder").into()),
+                    f.color,
+                    f.guild_ids.iter().copied().filter(|g| self.store.guilds.contains_key(g)).collect::<Vec<Id>>(),
+                )
+            })
+            .filter(|f| !f.3.is_empty())
+            .collect();
+        let tiles = self
+            .rencord
+            .enabled(rencord::plugins::better_folders::ID)
+            .is_some_and(|p| rencord::plugins::better_folders::folder_icon_for(&p.settings, folders.len()));
+
+        let list_h = (ui.available_height() - self.lists_bottom_gap()).max(0.0);
+        let in_voice = self.store.guilds_in_voice();
+        let tip_counts = self.rencord.enabled("MemberCount").is_some_and(|e| e.settings.bool("toolTip"));
+        let icon_px = super::cdn_size(40.0 * ui.ctx().pixels_per_point());
+
+        ScrollArea::vertical()
+            .id_salt("better_folders_scroll")
+            .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
+            .auto_shrink([false, false])
+            .drag_to_scroll(false)
+            .max_height(list_h)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (fid, fname, color, ids) in &folders {
+                    let fcolor = color
+                        .map(|c| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8))
+                        .unwrap_or(t.accent);
+                    if tiles {
+                        // The folder's own tile, over its servers.
+                        let (rect, r) = ui.allocate_exact_size(vec2(72.0, 48.0), Sense::click());
+                        let tile = Rect::from_min_size(pos2(rect.center().x - 20.0, rect.top()), vec2(40.0, 40.0));
+                        super::fill_squircle(ui.painter(), tile, fcolor.gamma_multiply(0.18));
+                        ui.painter().text(tile.center(), Align2::CENTER_CENTER, icon::FOLDER, icon_font(22.0), fcolor);
+                        let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(fname.clone());
+                        if r.clicked() {
+                            toggle_folder = Some(*fid);
+                        }
+                    }
+                    for g in ids {
+                        let (url, gname) = self
+                            .store
+                            .guilds
+                            .get(g)
+                            .map(|gs| (gs.guild.icon_url(icon_px), gs.guild.name.clone()))
+                            .unwrap_or((None, String::new()));
+                        let mentions = self.store.guild_mentions(*g);
+                        let r = server_icon(
+                            ui,
+                            &t,
+                            IconArgs {
+                                selected: self.current_guild == Some(*g),
+                                unread: self.store.guild_unread(*g),
+                                mentions,
+                                url,
+                                label: &acronym(&gname),
+                                voice: in_voice.contains(g),
+                            },
+                        );
+                        let rows = if r.hovered() { voice_tip_rows(&self.store, *g) } else { Vec::new() };
+                        let counts = if r.hovered() && tip_counts { guild_counts_for_tip(&self.store, *g) } else { None };
+                        let r = rail_tip_rows(r, &t, &gname, &rows, counts);
+                        if r.clicked() {
+                            clicked = Some(Some(*g));
+                        }
+                        if r.secondary_clicked() {
+                            guild_menu_at = Some((*g, r.interact_pointer_pos().unwrap_or(r.rect.right_top())));
+                        }
+                    }
+                }
+            });
+
+        if let Some(f) = toggle_folder {
+            self.toggle_folder_state(f);
+        }
+        if let Some(g) = clicked {
+            self.pick_guild(g);
+        }
+        if let Some((g, at)) = guild_menu_at {
+            self.open_guild_menu(g, at);
+        }
+    }
+
+    /// Opening or closing a folder: after an open, Vencord's `closeOthers` runs,
+    /// then the open folders are saved.
+    fn toggle_folder_state(&mut self, f: u64) {
+        if !self.expanded_folders.remove(&f) {
+            self.expanded_folders.insert(f);
+            if let Some(p) = self.rencord.enabled(rencord::plugins::better_folders::ID) {
+                rencord::plugins::better_folders::on_open(&p.settings, &mut self.expanded_folders, f);
+            }
+        }
+        crate::features::save_open_folders(self.config_dir.as_deref(), &self.expanded_folders);
+    }
+
+    /// A server picked in the server list or in the folder column: Vencord's
+    /// folder rules first, then the server.
+    fn pick_guild(&mut self, g: Option<Id>) {
+        if let Some(p) = self.rencord.enabled(rencord::plugins::better_folders::ID) {
+            // The folder the picked server is in (`None` for Home, and for
+            // servers outside every folder).
+            let folder = g.and_then(|g| self.store.folders.iter().find(|f| f.guild_ids.contains(&g)).and_then(|f| f.id));
+            let before = self.expanded_folders.clone();
+            match g {
+                Some(_) => rencord::plugins::better_folders::on_select(&p.settings, &mut self.expanded_folders, folder),
+                None if rencord::plugins::better_folders::closes_on_home(&p.settings) => self.expanded_folders.clear(),
+                None => {}
+            }
+            if self.expanded_folders != before {
+                crate::features::save_open_folders(self.config_dir.as_deref(), &self.expanded_folders);
+            }
+        }
+        self.select_guild(g);
     }
 
     /// While a server or folder is dragged on the rail: it follows the pointer, a line

@@ -37,6 +37,10 @@ No Electron, no browser engine: one small program that looks and feels like Disc
 ## 📦 Downloads
 
 Everything is on the [Releases](https://github.com/VRonGitHub/RustCord/releases) page.
+Only download RustCord from there. Releases after 0.4.47 can't be changed once published and
+come with GitHub's release attestation, so with the [GitHub CLI](https://cli.github.com) you can
+check that a file is exactly the one published here:
+`gh release verify-asset v<version> <file> -R VRonGitHub/RustCord`.
 
 **Windows:** run **`RustCordSetup-<version>.exe`**. Windows 10 (1903 or newer) or Windows 11; no
 administrator rights needed.

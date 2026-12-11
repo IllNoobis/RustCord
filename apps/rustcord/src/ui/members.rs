@@ -299,7 +299,7 @@ impl RustCord {
             close = true;
         }
         if create {
-            self.compose.new_thread = Some(crate::features::ThreadDraft { channel: ch, name: String::new(), message: String::new(), private: false });
+            self.compose.new_thread = Some(crate::features::ThreadDraft { channel: ch, name: String::new(), message: String::new(), private: false, from: None, location: "Thread Browser Toolbar" });
             close = true;
         }
         // (The click on the header button that opened it is "elsewhere" too.)

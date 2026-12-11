@@ -191,6 +191,13 @@ pub struct ThreadDraft {
     pub name: String,
     pub message: String,
     pub private: bool,
+    /// The message it starts from ("Create Thread" on a message), and the
+    /// name Discord gives such a thread when none is typed (shown in the
+    /// empty name box).
+    pub from: Option<(Id, String)>,
+    /// Where it was started, as Discord web names it in the request
+    /// ("Plus Button", "Thread Browser Toolbar", "Message").
+    pub location: &'static str,
 }
 
 /// "Schedule Message → Custom…": a date and a quarter hour.

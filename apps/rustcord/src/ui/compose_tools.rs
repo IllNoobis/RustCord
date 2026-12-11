@@ -10,7 +10,7 @@ use crate::app::RustCord;
 use crate::features::{CommandDraft, PickedEmoji, PickerTarget, PollDraft, ScheduleDraft, ThreadDraft};
 use crate::style::{icon, icon_font, overlay, Theme};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, TimeZone, Timelike};
-use discord::model::{Id, Message, Poll};
+use discord::model::{channel_kind, Id, Message, Poll};
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, FontId, Frame, Key, Margin, Order, Pos2, Rect, RichText, ScrollArea, Sense, Shadow, Stroke,
     TextEdit, Ui,
@@ -239,6 +239,43 @@ fn section_label(ui: &mut Ui, t: &Theme, text: &str) {
     let text = crate::i18n::tr(text);
     ui.label(RichText::new(text).font(strong(14.0)).color(t.header_primary));
     ui.add_space(8.0);
+}
+
+/// `name` cut to `max` characters with "..." after, as Discord web cuts a
+/// default thread name.
+fn cut_thread_name(name: &str, max: usize) -> String {
+    match name.char_indices().nth(max) {
+        Some((end, _)) => format!("{}...", &name[..end]),
+        None => name.to_string(),
+    }
+}
+
+/// Discord web's default thread name from a message's text: the first
+/// line, trimmed, without leading spaces, "#" or "-", then as many whole
+/// words (with the spaces and punctuation after them) as fit in 40
+/// characters. A first word longer than that is cut with "...".
+fn thread_name_from_text(text: &str) -> String {
+    // Discord's word separators: white space and these.
+    const PUNCTUATION: &str = "!@#$%^&*()_-+={}[]:\";'<>?,./";
+    let is_separator = |c: char| c.is_whitespace() || PUNCTUATION.contains(c);
+    let line = text.split('\n').next().unwrap_or("").trim().trim_start_matches([' ', '#', '-']);
+    // Runs of word and separator characters, a word first (maybe empty).
+    let (mut end, mut len, mut in_word, mut run_len) = (0, 0, true, 0);
+    let mut first_run = true;
+    for (i, c) in line.char_indices() {
+        if is_separator(c) == in_word {
+            // A run ends at `i`: keep it if it fits (the first always).
+            if !first_run && len + run_len > 40 {
+                return cut_thread_name(&line[..end], 40);
+            }
+            (end, len, first_run, in_word, run_len) = (i, len + run_len, false, !in_word, 0);
+        }
+        run_len += 1;
+    }
+    if first_run || len + run_len <= 40 {
+        end = line.len();
+    }
+    cut_thread_name(&line[..end], 40)
 }
 
 /// "23h left" / "3d left" / "Poll closed".
@@ -594,7 +631,7 @@ impl RustCord {
         match pick {
             Some(Pick::Upload) => self.pick_files(ch),
             Some(Pick::Thread) => {
-                self.compose.new_thread = Some(ThreadDraft { channel: ch, name: String::new(), message: String::new(), private: false });
+                self.compose.new_thread = Some(ThreadDraft { channel: ch, name: String::new(), message: String::new(), private: false, from: None, location: "Plus Button" });
             }
             Some(Pick::Poll) => {
                 self.compose.poll = Some(PollDraft { channel: ch, question: String::new(), answers: vec![(String::new(), None), (String::new(), None)], hours: 24, multi: false });
@@ -1075,8 +1112,11 @@ impl RustCord {
         let Some(mut d) = self.compose.new_thread.take() else { return };
         let t = self.theme.clone();
         let busy = self.api_busy("thread:create");
-        let channel = self.store.channels.get(&d.channel).cloned();
-        let can_private = channel.as_ref().is_some_and(|c| c.kind == 0 && self.store.channel_perms(c).map_or(true, |p| p & CREATE_PRIVATE_THREADS != 0));
+        let channel = self.store.channels.get(&d.channel);
+        // (A thread started from a message is always public, as in Discord.)
+        let can_private = d.from.is_none() && channel.is_some_and(|c| c.kind == channel_kind::GUILD_TEXT && self.store.channel_perms(c).map_or(true, |p| p & CREATE_PRIVATE_THREADS != 0));
+        let announcement = channel.is_some_and(|c| c.kind == channel_kind::GUILD_ANNOUNCEMENT);
+        let archive_after = channel.and_then(|c| c.default_auto_archive_duration).unwrap_or(4320);
         let mut close = false;
         let mut submit = false;
         let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
@@ -1096,8 +1136,14 @@ impl RustCord {
             ui.painter().circle_filled(c.center(), 32.0, overlay(0.12));
             ui.painter().text(c.center(), Align2::CENTER_CENTER, GLYPH_THREAD, icon_font(28.0), t.header_primary);
             ui.add_space(16.0);
-            section_label(ui, &t, "Thread Name");
-            form_input(ui, &t, &mut d.name, crate::i18n::tr("New Thread"), 100, egui::Id::new("new_thread_name"));
+            // From a message the name is optional: the empty box shows the
+            // name it will get.
+            section_label(ui, &t, if d.from.is_some() { "Thread Name (Optional)" } else { "Thread Name" });
+            let hint = match &d.from {
+                Some((_, default)) if !default.is_empty() => default.as_str(),
+                _ => crate::i18n::tr("New Thread"),
+            };
+            form_input(ui, &t, &mut d.name, hint, 100, egui::Id::new("new_thread_name"));
             if can_private {
                 ui.add_space(20.0);
                 section_label(ui, &t, "Private Thread");
@@ -1127,21 +1173,46 @@ impl RustCord {
             submit = enter && !busy && !d.message.trim().is_empty();
         });
         if submit {
-            let name = match d.name.trim() {
-                "" => d.message.trim().chars().take(40).collect::<String>(),
-                n => n.to_string(),
+            let name = match (d.name.trim(), &d.from) {
+                // Started from a message: Discord's name for it.
+                ("", Some((_, default))) if !default.is_empty() => default.clone(),
+                ("", Some(_)) => crate::i18n::tr("Thread").to_string(),
+                ("", None) => d.message.trim().chars().take(40).collect::<String>(),
+                (n, _) => n.to_string(),
             };
+            // Discord web's body, from a message or not: private, an
+            // announcement thread under an announcement channel, else
+            // public; archived after the channel's default.
             let body = json!({
                 "name": name,
-                "type": if d.private { 12 } else { 11 },
-                "auto_archive_duration": 4320,
-                "location": "Plus Button",
+                "type": if d.private { channel_kind::PRIVATE_THREAD } else if announcement { channel_kind::ANNOUNCEMENT_THREAD } else { channel_kind::PUBLIC_THREAD },
+                "auto_archive_duration": archive_after,
+                "location": d.location,
             });
-            self.api("thread:create", Method::POST, format!("/channels/{}/threads", d.channel), Some(body));
+            let path = match &d.from {
+                Some((msg, _)) => format!("/channels/{}/messages/{msg}/threads", d.channel),
+                None => format!("/channels/{}/threads", d.channel),
+            };
+            self.api("thread:create", Method::POST, path, Some(body));
         }
         if !close && !ui.input(|i| i.key_pressed(Key::Escape)) {
             self.compose.new_thread = Some(d);
         }
+    }
+
+    /// The name Discord web gives a thread started from `m` when none is
+    /// typed: the first embed's title, else the poll's question, else the
+    /// start of the message's first line (see [`thread_name_from_text`]).
+    pub(super) fn default_thread_name(&self, m: &Message) -> String {
+        // A forward's words are in its snapshot.
+        let content = if m.is_forward() { &m.message_snapshots[0].message } else { m };
+        if let Some(title) = content.embeds.first().and_then(|e| e.title.as_deref()).filter(|t| !t.is_empty()) {
+            return cut_thread_name(title, 40);
+        }
+        if let Some(question) = m.poll.as_ref().and_then(|p| p.question.text.as_deref()).filter(|q| !q.is_empty()) {
+            return cut_thread_name(question, 80);
+        }
+        thread_name_from_text(&self.plain_mentions(content, &content.content))
     }
 
     // ---- apps / slash commands ----------------------------------------------
@@ -1643,6 +1714,18 @@ mod tests {
 
     fn labels(list: &[CommandEntry], q: &str) -> Vec<String> {
         list.iter().filter(|e| entry_matches(e, q)).map(|e| e.label()).collect()
+    }
+
+    #[test]
+    fn default_thread_names_match_discord_web() {
+        // (Expected values from Discord web's own function, run on the same text.)
+        assert_eq!(thread_name_from_text("Hello world, this is a fairly long message that goes on"), "Hello world, this is a fairly long ");
+        assert_eq!(thread_name_from_text("## Release notes: version 2.0 is out today!\nmore"), "Release notes: version 2.0 is out today!");
+        assert_eq!(thread_name_from_text("Supercalifragilisticexpialidocious-and-even-longer-words"), "Supercalifragilisticexpialidocious-and-");
+        assert_eq!(thread_name_from_text("short one"), "short one");
+        assert_eq!(thread_name_from_text("!wow"), "!wow");
+        assert_eq!(thread_name_from_text(&"a".repeat(45)), format!("{}...", "a".repeat(40)));
+        assert_eq!(cut_thread_name("Poll?", 80), "Poll?");
     }
 
     #[test]

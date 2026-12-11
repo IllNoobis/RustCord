@@ -4675,6 +4675,20 @@ impl RustCord {
             Some(p) => p & MANAGE_MESSAGES != 0,
             None => self.store.has_perm(g, MANAGE_MESSAGES),
         });
+        // "Create Thread", as Discord web decides it: a user's message (not a
+        // system one) without a thread yet, in a server text or announcement
+        // channel where you may create public threads and read its history.
+        const THREAD_PERMS: u64 = 1 << 35 | 1 << 16;
+        const HAS_THREAD: u64 = 1 << 5;
+        let can_thread = matches!(m.kind, 0 | 19 | 20 | 23 | 26 | 41 | 45 | 47 | 68)
+            && m.flags & HAS_THREAD == 0
+            && self
+                .store
+                .channels
+                .get(&cm.channel)
+                .filter(|c| matches!(c.kind, channel_kind::GUILD_TEXT | channel_kind::GUILD_ANNOUNCEMENT))
+                .and_then(|c| Some((c.guild_id?, self.store.channel_perms(c))))
+                .is_some_and(|(g, p)| p.unwrap_or_else(|| self.store.guild_perms(g)) & THREAD_PERMS == THREAD_PERMS);
         let plugin_actions = self.rencord.message_actions(&m);
         let quick: Vec<String> = self.quick_reactions(4);
 
@@ -4684,6 +4698,7 @@ impl RustCord {
             Edit,
             Reply,
             Forward,
+            CreateThread,
             CopyText,
             Reactions,
             Pin,
@@ -4746,6 +4761,9 @@ impl RustCord {
                             }
                             if menu_row(ui, &t, icon::FORWARD, "Forward", false, false).clicked() {
                                 choice = Some(Choice::Forward);
+                            }
+                            if can_thread && menu_row(ui, &t, icon::THREAD, "Create Thread", false, false).clicked() {
+                                choice = Some(Choice::CreateThread);
                             }
                             menu_separator(ui, &t);
                         }
@@ -4822,6 +4840,22 @@ impl RustCord {
                 Choice::Edit => self.start_edit(c, id),
                 Choice::Reply => self.start_reply(c, id),
                 Choice::Forward => self.start_forward(c, id),
+                Choice::CreateThread => {
+                    let default_name = self.default_thread_name(&m);
+                    // The panel shows beside its channel, in search's place.
+                    self.search = None;
+                    if self.current_channel != Some(c) {
+                        self.select_channel(Some(c));
+                    }
+                    self.compose.new_thread = Some(crate::features::ThreadDraft {
+                        channel: c,
+                        name: String::new(),
+                        message: String::new(),
+                        private: false,
+                        from: Some((id, default_name)),
+                        location: "Message",
+                    });
+                }
                 Choice::CopyText => ctx.copy_text(m.content.clone()),
                 Choice::Reactions => self.open_reactions(c, id, None),
                 Choice::Pin => self.ask_pin(m.clone(), !m.pinned),

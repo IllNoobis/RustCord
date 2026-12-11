@@ -1803,6 +1803,16 @@ impl RustCord {
         note(ui, t, "These five are for Discord's notifications on your phone and in Discord's official apps.");
 
         section(ui, t, 1, "Sounds");
+        field_label(ui, t, "Notification Volume");
+        let w = ui.available_width().min(420.0);
+        let r = volume_slider(ui, t, &mut self.prefs.notification_volume, 100.0, w);
+        if r.drag_stopped() || (r.changed() && !r.dragged()) {
+            self.save_prefs();
+            if self.prefs.sounds_allowed() {
+                self.audio.cue(crate::audio::Cue::Message, self.cue_volume());
+            }
+        }
+        note(ui, t, "How loud message sounds, incoming rings and call sounds are. Voices in calls keep their own volume.");
         let mut changed = false;
         let p = &mut self.prefs;
         for (title, desc, value) in [
@@ -1819,7 +1829,7 @@ impl RustCord {
         if changed {
             self.save_prefs();
             if self.prefs.sound_message && self.prefs.sounds_allowed() {
-                self.audio.cue(crate::audio::Cue::Message, self.voice_ui.prefs.output_volume / 100.0);
+                self.audio.cue(crate::audio::Cue::Message, self.cue_volume());
             }
         }
         if related(ui, t, "voice", "Voice & Video", "Enable/disable sounds that play when you're in a call, like Mute, Unmute, Deafen and more.") {
@@ -3483,7 +3493,7 @@ impl RustCord {
                         }
                         let play = ui.add(egui::Label::new(RichText::new(crate::i18n::tr("Preview")).size(13.0).color(t.text_link)).selectable(false).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
                         if play.clicked() && self.prefs.sounds_allowed() && !matches!(cue, crate::audio::Cue::Calling | crate::audio::Cue::Ringing) {
-                            self.audio.cue(cue, self.voice_ui.prefs.output_volume / 100.0);
+                            self.audio.cue(cue, self.cue_volume());
                         }
                     });
                 });

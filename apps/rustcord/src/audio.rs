@@ -523,6 +523,9 @@ impl AudioPlayer {
     /// Silent until Discord's file has been downloaded.
     /// `volume`: the output volume (1.0 = 100 %).
     pub fn cue(&mut self, cue: Cue, volume: f32) {
+        if volume <= 0.0 {
+            return;
+        }
         let Some(decoder) = self.cue_sounds.get(cue.asset().0).cloned().and_then(|bytes| decode(bytes).ok()) else { return };
         let Some(output) = self.open_output() else { return };
         let sink = Sink::connect_new(output.mixer());
@@ -534,7 +537,12 @@ impl AudioPlayer {
     /// The looping call sound that should be playing now (`None`: silence). Cheap to call
     /// every frame; a sound that hasn't been downloaded yet starts once it has.
     pub fn set_ring(&mut self, cue: Option<Cue>, volume: f32) {
-        if self.ring.as_ref().map(|(c, _)| *c) == cue {
+        if let Some((c, sink)) = self.ring.as_ref().filter(|(c, _)| Some(*c) == cue) {
+            // Still ringing: follow a volume change.
+            let gain = c.gain(volume);
+            if sink.volume() != gain {
+                sink.set_volume(gain);
+            }
             return;
         }
         if let Some((_, sink)) = self.ring.take() {

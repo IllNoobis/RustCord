@@ -54,6 +54,9 @@ administrator rights needed.
 `./install.sh` (for your account only, no root). It adds RustCord to your app menu;
 `./install.sh --uninstall` removes it again.
 
+- RustCord installed this way keeps itself up to date (turn that off in **Settings → About**).
+  A copy from a package manager, such as the AUR's, is updated by the package manager instead.
+
 - Needs a 64-bit distribution from 2022 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch…)
   with WebKitGTK 4.1 for the login page: `sudo apt install libwebkit2gtk-4.1-0` on Ubuntu/Debian,
   `sudo dnf install webkit2gtk4.1` on Fedora, `sudo pacman -S webkit2gtk-4.1` on Arch.
@@ -71,6 +74,9 @@ administrator rights needed.
 
 **macOS (experimental):** download **`RustCord-<version>-macos-universal.dmg`**, open it and drag
 RustCord into Applications. One app for Apple Silicon and Intel Macs, macOS 11 or newer.
+
+- RustCord in Applications keeps itself up to date (turn that off in **Settings → About**). One
+  started straight from the disk image doesn't.
 
 - It isn't notarized by Apple, so macOS blocks the first start: try to open it once, then choose
   **System Settings → Privacy & Security → Open Anyway**. (Or in Terminal:
@@ -460,8 +466,9 @@ are declared with `SettingDef::{bool, text, select}` and RustCord draws their UI
   open in the same form. The registry stores no IDs, but anyone who already knows an ID can ask
   whether that person uses RustCord and when they were last seen.
 - GitHub (api.github.com and its release downloads), for automatic updates: an installed
-  RustCord on Windows asks for the latest release a minute after it starts and every 6 hours,
-  unless you turn them off in Settings → About. It sends nothing about you or your account.
+  RustCord (from the Windows installer, Linux's `install.sh`, or in Applications on a Mac) asks
+  for the latest release a minute after it starts and every 6 hours, unless you turn them off in
+  Settings → About. It sends nothing about you or your account.
 
 </details>
 

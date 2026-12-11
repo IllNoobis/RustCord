@@ -3490,6 +3490,10 @@ impl RustCord {
 
         section(ui, t, 2, "Streaming");
         self.proto_toggle(ui, t, &[5, 10], "Show Stream Previews", "Allows others to see a preview of your stream before they join.", true, false, true);
+        if let Some(on) = toggle_row(ui, t, "Stream Info Overlay", "Display stream information on video tiles on mouseover", !self.voice_ui.prefs.hide_stream_info) {
+            self.voice_ui.prefs.hide_stream_info = !on;
+            self.voice_ui.changed();
+        }
 
         section(ui, t, 3, "Sounds");
         if let Some(on) = toggle_row(ui, t, "Voice chimes", "A short chime when you mute, unmute, deafen, undeafen, join or leave a call, and when someone joins or leaves yours", self.voice_ui.prefs.sounds) {

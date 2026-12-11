@@ -77,6 +77,8 @@ pub struct GoLive {
     pub gen: u64,
     pub connected: bool,
     pub handle: Option<Arc<voice::StreamHandle>>,
+    /// What the stream becomes once its capture has switched (Stream Settings).
+    changing: Option<(voice::ScreenSource, voice::StreamQuality, bool)>,
     pub viewers: Vec<Id>,
     requested_at: Instant,
     /// Your own picture on your tile.
@@ -220,6 +222,11 @@ pub fn paint_live(p: &egui::Painter, left_center: egui::Pos2, size: f32) -> f32 
 impl RustCord {
     // ---- your stream ------------------------------------------------------------
 
+    /// Your stream is up, so what it shows and its quality can be changed (one change at a time).
+    pub fn can_change_stream(&self) -> bool {
+        self.go_live.as_ref().is_some_and(|g| g.connected && g.handle.is_some() && g.changing.is_none())
+    }
+
     /// The call you're in can be shared from (connected, not already live).
     pub fn can_go_live(&self) -> bool {
         self.voice.as_ref().is_some_and(|v| v.connected) && self.go_live.is_none()
@@ -235,10 +242,13 @@ impl RustCord {
         self.store.guilds.get(&guild)?.guild.premium_tier
     }
 
+    /// The Go Live window: to go live, or while live to share something else or change the
+    /// quality (it opens on the tab of what you're sharing).
     pub fn open_share_picker(&mut self) {
-        if !self.can_go_live() {
+        if !self.can_go_live() && !self.can_change_stream() {
             return;
         }
+        let windows_tab = self.go_live.as_ref().is_none_or(|g| g.source.is_window);
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx = self.ctx.clone();
         // Listing windows and grabbing a still of each takes a moment: off the UI thread.
@@ -273,7 +283,7 @@ impl RustCord {
             sources: None,
             rx,
             thumbs: HashMap::new(),
-            windows_tab: true,
+            windows_tab,
             options: None,
             opened: self.ctx.cumulative_pass_nr(),
         });
@@ -299,11 +309,22 @@ impl RustCord {
             gen: next_gen(),
             connected: false,
             handle: None,
+            changing: None,
             viewers: Vec::new(),
             requested_at: Instant::now(),
             preview: None,
             preview_seq: 0,
         });
+    }
+
+    /// Another source, quality or system audio for the stream that's running. The stream
+    /// carries on (Discord isn't asked for a new one); `StreamEvent::Changed` says how it went.
+    fn change_go_live(&mut self, source: voice::ScreenSource, quality: voice::StreamQuality, audio: bool) {
+        let Some(g) = self.go_live.as_mut().filter(|g| g.changing.is_none()) else { return };
+        let Some(h) = &g.handle else { return };
+        log::info!("go live: changing {}", g.key);
+        h.change(source.clone(), quality, audio);
+        g.changing = Some((source, quality, audio));
     }
 
     pub fn stop_go_live(&mut self) {
@@ -522,6 +543,7 @@ impl RustCord {
             if let Some(c) = cfg(&g.setup) {
                 g.setup.started = true;
                 g.gen = next_gen();
+                g.changing = None;
                 if let Some(h) = g.handle.take() {
                     h.stop();
                 }
@@ -575,6 +597,18 @@ impl RustCord {
                 }
             }
             voice::StreamEvent::Ping(_) => {}
+            voice::StreamEvent::Changed { error } => {
+                let Some(g) = self.go_live.as_mut().filter(|_| mine) else { return };
+                let change = g.changing.take();
+                match (error, change) {
+                    (None, Some((source, quality, audio))) => {
+                        log::info!("go live: changed to {}p {}fps (stream {gen})", quality.max_height, quality.fps);
+                        (g.source, g.quality, g.audio) = (source, quality, audio);
+                    }
+                    (Some(e), _) => self.toast(crate::i18n::trf("Screen sharing isn't available: {e}", &[("e", &e)]), true),
+                    (None, None) => {}
+                }
+            }
             voice::StreamEvent::Disconnected { reason } => {
                 log::info!("stream {gen} ended: {reason:?}");
                 let Some(r) = reason else { return };
@@ -752,8 +786,8 @@ impl RustCord {
             }
         }
         let bold = |size: f32| FontId::new(size, egui::FontFamily::Name(crate::style::BOLD.into()));
-        // Stream Info, top-left, while the pointer is on it.
-        if hovered && tex.is_some() && !small {
+        // Stream Info, top-left, while the pointer is on it (unless Stream Info Overlay is off).
+        if hovered && tex.is_some() && !small && !self.voice_ui.prefs.hide_stream_info {
             let rows = [
                 ("Video Codec:", if stats.codec.is_empty() { "H264".to_string() } else { stats.codec.to_string() }),
                 ("Resolution:", if stats.width > 0 { format!("{} x {}", stats.width, stats.height) } else { format!("{} x {}", size.0, size.1) }),
@@ -1365,7 +1399,12 @@ impl RustCord {
             self.open_store_page(crate::features::StorePage::Nitro);
         } else if let Some(source) = go {
             self.share_picker = None;
-            self.start_go_live(source, preset_quality(preset, premium, tier, custom), !mute);
+            let quality = preset_quality(preset, premium, tier, custom);
+            if self.go_live.is_some() {
+                self.change_go_live(source, quality, !mute);
+            } else {
+                self.start_go_live(source, quality, !mute);
+            }
         } else if close {
             self.share_picker = None;
         }

@@ -3888,7 +3888,11 @@ impl RustCord {
         // (Read before `data_mut`: asking the context for anything inside its
         // closure waits on the lock that closure holds, and froze RustCord.)
         let pass = ctx.cumulative_pass_nr();
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new("switcher_opened"), pass));
+        ctx.data_mut(|d| {
+            d.insert_temp(egui::Id::new("switcher_opened"), pass);
+            // Each opening starts on the top result.
+            d.remove::<usize>(egui::Id::new(SWITCHER_SEL));
+        });
         self.switcher = Some(String::new());
     }
 
@@ -3941,16 +3945,32 @@ impl RustCord {
                 ui.add_space(6.0);
                 let r = ui.add(TextEdit::singleline(&mut query).hint_text(crate::i18n::tr("Where would you like to go?")).desired_width(f32::INFINITY).font(FontId::proportional(18.0)).margin(vec2(10.0, 10.0)));
                 r.request_focus();
+                // The highlighted result: ↑ / ↓ move it, as in Discord, and it
+                // goes back to the top when what you typed changes.
+                let sel_id = egui::Id::new(SWITCHER_SEL);
+                let mut sel = if r.changed() { 0 } else { ui.data(|d| d.get_temp::<usize>(sel_id)).unwrap_or(0) };
+                let (up, down) = ui.input(|i| (i.key_pressed(Key::ArrowUp), i.key_pressed(Key::ArrowDown)));
+                if down {
+                    sel += 1;
+                }
+                if up {
+                    sel = sel.saturating_sub(1);
+                }
+                sel = sel.min(items.len().saturating_sub(1));
+                ui.data_mut(|d| d.insert_temp(sel_id, sel));
                 if ui.input(|i| i.key_pressed(Key::Enter)) && !items.is_empty() {
-                    chosen = Some(0);
+                    chosen = Some(sel);
                 }
                 ui.add_space(8.0);
                 ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                     for (i, (label, sub, avatar, _)) in items.iter().enumerate() {
                         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
                         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                        if resp.hovered() || (i == 0 && !q.is_empty()) {
+                        if resp.hovered() || (i == sel && (!q.is_empty() || sel > 0)) {
                             ui.painter().rect_filled(rect, 4.0, t.bg_hover);
+                        }
+                        if i == sel && (up || down) {
+                            resp.scroll_to_me(None);
                         }
                         let av = Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), vec2(22.0, 22.0));
                         if avatar.is_some() || sub == "Direct Message" {
@@ -3975,6 +3995,7 @@ impl RustCord {
             });
 
         if let Some(i) = chosen {
+            self.close_switcher(ctx);
             match items.swap_remove(i).3 {
                 SwitchTo::Channel(id) => {
                     let guild = self.store.channels.get(&id).and_then(|c| c.guild_id);
@@ -3986,11 +4007,22 @@ impl RustCord {
             }
             return;
         }
-        if !close {
+        if close {
+            self.close_switcher(ctx);
+        } else {
             self.switcher = Some(query);
         }
     }
+
+    /// Closes the quick switcher, forgetting its highlighted result.
+    pub fn close_switcher(&mut self, ctx: &egui::Context) {
+        self.switcher = None;
+        ctx.data_mut(|d| d.remove::<usize>(egui::Id::new(SWITCHER_SEL)));
+    }
 }
+
+/// Where the quick switcher keeps its highlighted result.
+const SWITCHER_SEL: &str = "switcher_sel";
 
 /// 58020 -> "58,020" (Discord's en-GB number format).
 fn group_thousands(n: u64) -> String {

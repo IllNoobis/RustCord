@@ -332,6 +332,7 @@ impl RustCord {
                     friend_stranger: false,
                     friend_name: None,
                     server: Some(request),
+                    profile_save: false,
                     challenge,
                     view: None,
                     rect: None,

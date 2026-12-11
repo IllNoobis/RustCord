@@ -158,6 +158,8 @@ pub enum Command {
     /// `Api` with an audit-log reason (`X-Audit-Log-Reason`, as Discord's
     /// client sends with kicks, bans and timeouts).
     ApiReason { tag: String, method: reqwest::Method, path: String, body: Option<serde_json::Value>, reason: String },
+    /// [`Command::Api`] again, with the captcha the person solved for it.
+    ApiSolved { tag: String, method: reqwest::Method, path: String, body: serde_json::Value, captcha: discord::model::CaptchaAnswer },
     /// A multipart POST (stickers, soundboard sounds): text fields plus one
     /// file (name, bytes, MIME type). Answered as `Event::Api`.
     ApiUpload { tag: String, path: String, fields: Vec<(String, String)>, file: (String, Vec<u8>, String) },
@@ -1484,6 +1486,13 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                 let (http, em) = (http.clone(), em.clone());
                 tokio::spawn(async move {
                     let result = http.request(method, &path, body).await.map_err(|e| format!("{e:#}"));
+                    em.emit(Event::Api { tag, result });
+                });
+            }
+            Command::ApiSolved { tag, method, path, body, captcha } => {
+                let (http, em) = (http.clone(), em.clone());
+                tokio::spawn(async move {
+                    let result = http.request_solved(method, &path, body, &captcha).await.map_err(|e| format!("{e:#}"));
                     em.emit(Event::Api { tag, result });
                 });
             }

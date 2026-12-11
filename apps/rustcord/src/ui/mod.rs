@@ -27,6 +27,7 @@ mod popups;
 pub mod process_viewer;
 mod profile;
 pub use profile::ProfileMore;
+pub mod profile_editor;
 pub use settings::mic_meter;
 mod profile_effect;
 mod profile_theme;
@@ -419,6 +420,7 @@ impl RustCord {
         self.context_menu_ui(ctx);
         self.moderation_ui(ctx);
         self.guild_dialog_ui(ctx);
+        self.profile_save_answers();
         self.dm_menu_ui(ctx);
         self.app_directory_ui(ctx);
         self.compose_tick();

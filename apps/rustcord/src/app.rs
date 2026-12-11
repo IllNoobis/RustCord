@@ -492,6 +492,8 @@ pub struct RustCord {
     pub client_theme: crate::features::AccountTheme,
     /// Settings → Account: a username / email / password change in progress.
     pub account_edit: crate::features::AccountEdit,
+    /// User Settings → Profiles.
+    pub profile_editor: crate::ui::profile_editor::ProfileEditor,
     /// Your Discord settings (settings-proto), for Settings to read and change.
     pub account_proto: discord::settings_proto::RawSettings,
     /// The main window (0 until it exists), and what its taskbar badge shows.
@@ -870,6 +872,7 @@ impl RustCord {
             client_theme: Default::default(),
             account_proto: Default::default(),
             account_edit: Default::default(),
+            profile_editor: Default::default(),
             hwnd: 0,
             badge: crate::tray::Badge::None,
             badge_at: None,
@@ -1581,19 +1584,19 @@ impl RustCord {
             Event::SendCaptcha { msg, challenge } => {
                 log::info!("captcha: Discord wants one for a message to {}", msg.channel_id);
                 // One at a time: a second challenged message fails like before.
-                if let Some(old) = self.captcha.replace(CaptchaPrompt { msg: *msg, friend: None, friend_stranger: false, friend_name: None, server: None, challenge, view: None, rect: None, error: None }) {
+                if let Some(old) = self.captcha.replace(CaptchaPrompt { msg: *msg, friend: None, friend_stranger: false, friend_name: None, server: None, profile_save: false, challenge, view: None, rect: None, error: None }) {
                     self.send_failed(old.msg.channel_id, &old.msg.nonce);
                 }
             }
             Event::FriendCaptcha { user, challenge, stranger } => {
                 log::info!("captcha: Discord wants one for a friend request to {user}");
-                if let Some(old) = self.captcha.replace(CaptchaPrompt { msg: Default::default(), friend: Some(user), friend_stranger: stranger, friend_name: None, server: None, challenge, view: None, rect: None, error: None }) {
+                if let Some(old) = self.captcha.replace(CaptchaPrompt { msg: Default::default(), friend: Some(user), friend_stranger: stranger, friend_name: None, server: None, profile_save: false, challenge, view: None, rect: None, error: None }) {
                     self.send_failed(old.msg.channel_id, &old.msg.nonce);
                 }
             }
             Event::FriendRequestCaptcha { name, challenge } => {
                 log::info!("captcha: Discord wants one for a friend request by username");
-                let prompt = CaptchaPrompt { msg: Default::default(), friend: None, friend_stranger: false, friend_name: Some(name), server: None, challenge, view: None, rect: None, error: None };
+                let prompt = CaptchaPrompt { msg: Default::default(), friend: None, friend_stranger: false, friend_name: Some(name), server: None, profile_save: false, challenge, view: None, rect: None, error: None };
                 if let Some(old) = self.captcha.replace(prompt) {
                     self.send_failed(old.msg.channel_id, &old.msg.nonce);
                 }
@@ -2573,7 +2576,7 @@ impl RustCord {
                 use crate::captcha_view::{Challenge, Service};
                 let (service, sitekey) = if dev == "captcha" { (Service::HCaptcha, "10000000-ffff-ffff-ffff-000000000001") } else { (Service::Turnstile, "1x00000000000000000000AA") };
                 let challenge = Challenge { service, sitekey: sitekey.into(), rqdata: None, rqtoken: None, session_id: None };
-                self.captcha = Some(CaptchaPrompt { msg: Default::default(), friend: None, friend_stranger: false, friend_name: None, server: None, challenge, view: None, rect: None, error: None });
+                self.captcha = Some(CaptchaPrompt { msg: Default::default(), friend: None, friend_stranger: false, friend_name: None, server: None, profile_save: false, challenge, view: None, rect: None, error: None });
                 return;
             }
             "favorites" => {
@@ -3926,6 +3929,8 @@ pub struct CaptchaPrompt {
     pub friend_name: Option<String>,
     /// Set when the challenge was for creating or joining a server.
     pub server: Option<crate::features::AddServerRequest>,
+    /// Set when the challenge was for saving Settings → Profiles.
+    pub profile_save: bool,
     pub challenge: crate::captcha_view::Challenge,
     pub view: Option<crate::captcha_view::CaptchaView>,
     /// Where the dialog wants the widget (set by the dialog each frame).
@@ -4023,6 +4028,10 @@ impl RustCord {
                 return;
             }
             let answer = discord::model::CaptchaAnswer { key, rqtoken: prompt.challenge.rqtoken.clone(), session_id: prompt.challenge.session_id.clone() };
+            if prompt.profile_save {
+                self.profile_save_solved(answer);
+                return;
+            }
             if let Some(request) = prompt.server.take() {
                 self.backend.send(Command::AddServer { request, captcha: Some(answer) });
                 return;
@@ -4044,7 +4053,9 @@ impl RustCord {
         } else if cancel {
             if let Some(prompt) = self.captcha.take() {
                 log::info!("captcha: cancelled");
-                if prompt.server.is_some() {
+                if prompt.profile_save {
+                    self.profile_save_cancelled();
+                } else if prompt.server.is_some() {
                     if let Some(a) = self.add_server.as_mut() {
                         a.busy = false;
                     }

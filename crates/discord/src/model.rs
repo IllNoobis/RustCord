@@ -460,9 +460,11 @@ pub struct Nameplate {
     pub asset: String,
     pub palette: Option<String>,
     pub label: Option<String>,
+    /// The shop item it is.
+    pub sku_id: Option<Id>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct DisplayNameStyle {
     pub font_id: u32,
@@ -534,6 +536,18 @@ pub struct ProfileMeta {
     pub accent_color: Option<u32>,
     pub theme_colors: Option<Vec<u32>>,
     pub profile_effect: Option<ProfileEffectRef>,
+    /// The collectibles the profile wears (its effect and frame).
+    pub collectibles: Option<Vec<ProfileCollectible>>,
+}
+
+/// One of a profile's collectibles: the shop item and its kind (1 an effect,
+/// 3 a frame).
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ProfileCollectible {
+    pub sku_id: Id,
+    #[serde(rename = "type")]
+    pub kind: u32,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -552,6 +566,9 @@ pub struct ProfileMember {
     pub joined_at: Option<String>,
     /// The display name style they set for this server (replaces their own there).
     pub display_name_styles: Option<DisplayNameStyle>,
+    /// Their picture and decoration for this server.
+    pub avatar: Option<String>,
+    pub avatar_decoration_data: Option<AvatarDecoration>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

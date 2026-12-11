@@ -114,23 +114,24 @@ pub fn folder_icon_for(settings: &PluginSettings, open: usize) -> bool {
     }
 }
 
-/// What picking a server (`folder` = the folder it belongs to, `None` when it
-/// is in no folder, or when Home was picked) should do to the open folders.
-pub fn on_select(settings: &PluginSettings, open: &mut HashSet<u64>, folder: Option<u64>) {
+/// Switching to another server, however it happens (a click, Ctrl+K, a key, a
+/// link): `folder` is the folder the server is in, `None` when it's in none.
+/// Vencord runs these two rules on every channel switch to another server.
+pub fn on_switch(settings: &PluginSettings, open: &mut HashSet<u64>, folder: Option<u64>) {
     match folder {
-        Some(f) => {
-            if settings.bool("forceOpen") {
-                open.insert(f);
-            }
-            if settings.bool("closeServerFolder") {
-                open.remove(&f);
-            }
+        Some(f) if settings.bool("forceOpen") => {
+            open.insert(f);
         }
-        None => {
-            if settings.bool("closeAllFolders") {
-                open.clear();
-            }
-        }
+        None if settings.bool("closeAllFolders") => open.clear(),
+        _ => {}
+    }
+}
+
+/// A server clicked in the server list or the folder column (after `on_switch`):
+/// `folder` is the folder it's in.
+pub fn on_click(settings: &PluginSettings, open: &mut HashSet<u64>, folder: Option<u64>) {
+    if let Some(f) = folder.filter(|_| settings.bool("closeServerFolder")) {
+        open.remove(&f);
     }
 }
 
@@ -206,8 +207,9 @@ mod tests {
     fn off_changes_nothing() {
         let s = PluginSettings::new(BetterFolders.settings(), Default::default());
         let mut folders = open(&[1, 2]);
-        on_select(&s, &mut folders, Some(1));
-        on_select(&s, &mut folders, None);
+        on_switch(&s, &mut folders, Some(1));
+        on_switch(&s, &mut folders, None);
+        on_click(&s, &mut folders, Some(1));
         on_open(&s, &mut folders, 2);
         assert_eq!(folders, open(&[1, 2]));
         assert!(!closes_on_home(&s));
@@ -217,25 +219,33 @@ mod tests {
     fn force_open_opens_the_servers_folder() {
         let s = with(&[("forceOpen", true)]);
         let mut folders = open(&[2]);
-        on_select(&s, &mut folders, Some(7));
+        on_switch(&s, &mut folders, Some(7));
         assert_eq!(folders, open(&[2, 7]));
+        // Clicking a server doesn't open its folder by itself.
+        let mut folders = open(&[2]);
+        on_click(&s, &mut folders, Some(7));
+        assert_eq!(folders, open(&[2]));
     }
 
     #[test]
     fn close_server_folder_closes_only_that_one() {
         let s = with(&[("closeServerFolder", true)]);
         let mut folders = open(&[1, 2]);
-        on_select(&s, &mut folders, Some(1));
+        on_click(&s, &mut folders, Some(1));
         assert_eq!(folders, open(&[2]));
+        // Switching to it some other way (Ctrl+K, a key) leaves it open.
+        let mut folders = open(&[1, 2]);
+        on_switch(&s, &mut folders, Some(1));
+        assert_eq!(folders, open(&[1, 2]));
     }
 
     #[test]
     fn close_all_folders_only_for_servers_outside_a_folder() {
         let s = with(&[("closeAllFolders", true)]);
         let mut folders = open(&[1, 2]);
-        on_select(&s, &mut folders, Some(3));
+        on_switch(&s, &mut folders, Some(3));
         assert_eq!(folders, open(&[1, 2]), "a server in a folder must not close them");
-        on_select(&s, &mut folders, None);
+        on_switch(&s, &mut folders, None);
         assert!(folders.is_empty());
     }
 

@@ -587,6 +587,10 @@ pub struct RustCord {
     pub remove_friend: Option<(Id, String)>,
     /// "Invite to Server" picked there: (channel the invite is for, who gets it).
     pub profile_invites: Vec<(Id, Id)>,
+    /// The in-game voice overlay (Voice & Video > Game Overlay); nothing
+    /// runs while it is off or RustCord isn't in a call.
+    #[cfg(windows)]
+    pub overlay: crate::overlay::Overlay,
 }
 
 /// What `main` starts before the window exists: the saved accounts are read
@@ -879,6 +883,8 @@ impl RustCord {
             laid_out_at: None,
             window_file,
             window_place,
+            #[cfg(windows)]
+            overlay: Default::default(),
             updater: crate::updater::Updater::start(&cc.egui_ctx),
             update_confirm: false,
             corners_rounded: false,
@@ -1112,7 +1118,7 @@ impl RustCord {
 
     /// Bring the window back from the notification area (or up from the
     /// taskbar, if it was only minimized).
-    fn show_window(&mut self, ctx: &egui::Context) {
+    pub(crate) fn show_window(&mut self, ctx: &egui::Context) {
         if cfg!(windows) && self.window_hidden {
             crate::tray::from_tray(self.hwnd);
             // Its taskbar button is a new one: put the badge back on it once
@@ -4549,6 +4555,8 @@ impl eframe::App for RustCord {
         self.registry_tick();
         self.calls_tick();
         self.streams_tick();
+        #[cfg(windows)]
+        self.overlay_tick(ctx);
         // An AutoMod alert's "Remove Restrictions" finished.
         match self.api_take("automod_clear_raid") {
             Some(Ok(_)) => self.toast(crate::i18n::tr("Restrictions removed."), false),

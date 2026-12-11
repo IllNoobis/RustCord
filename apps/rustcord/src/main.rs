@@ -28,6 +28,8 @@ mod memprof;
 mod embed_view;
 mod video_player;
 mod net_images;
+#[cfg(windows)]
+mod overlay;
 mod lottie;
 mod palette;
 mod paths;

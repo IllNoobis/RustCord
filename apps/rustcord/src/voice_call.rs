@@ -205,6 +205,16 @@ fn endpoint_name(endpoint: &str) -> String {
     host.strip_suffix(".discord.media").unwrap_or(host).to_string()
 }
 
+/// Game Overlay > Display Names: when a name shows beside its avatar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum OverlayNames {
+    #[default]
+    Always,
+    /// Only while they speak.
+    Speaking,
+    Never,
+}
+
 /// Voice & Video choices, saved in `<config>/voice.json` (per device, like Discord's).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -272,6 +282,22 @@ pub struct VoicePrefs {
     pub stream_fps: u32,
     /// Go Live's "Mute stream audio": share the picture without the computer's sound.
     pub mute_stream_audio: bool,
+    /// Game Overlay (Windows, `overlay.rs`): your call shown over games.
+    /// Off until it is turned on.
+    pub game_overlay: bool,
+    /// Only while a game is in front, not over the desktop or other apps.
+    pub overlay_only_in_games: bool,
+    /// "Display Users: Only while speaking".
+    pub overlay_only_speaking: bool,
+    pub overlay_names: OverlayNames,
+    /// "Avatar Size: Large Avatars" (32 px instead of 24).
+    pub overlay_large_avatars: bool,
+    /// "Toggle overlay lock": a Windows virtual-key code and its modifiers
+    /// (`overlay::MOD_*`). Shift + ` by default, like Discord's.
+    pub overlay_lock_key: u32,
+    pub overlay_lock_mods: u32,
+    /// Where the overlay was put (screen pixels); `None`: the top left of the main screen.
+    pub overlay_pos: Option<(i32, i32)>,
 }
 
 impl Default for VoicePrefs {
@@ -310,6 +336,15 @@ impl Default for VoicePrefs {
             stream_resolution: 720,
             stream_fps: 30,
             mute_stream_audio: false,
+            game_overlay: false,
+            overlay_only_in_games: true,
+            overlay_only_speaking: false,
+            overlay_names: OverlayNames::Always,
+            overlay_large_avatars: false,
+            // Shift + ` (VK_OEM_3 with MOD_SHIFT).
+            overlay_lock_key: 0xc0,
+            overlay_lock_mods: 4,
+            overlay_pos: None,
         }
     }
 }

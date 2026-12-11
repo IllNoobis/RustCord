@@ -613,6 +613,9 @@ const fn page(tab: SettingsTab, label: &'static str, icon: &'static str, subs: &
 /// left out on macOS, which has no tray icon (see `RustCord::tray_available`).
 const SYSTEM_SECTIONS: &[&str] = if cfg!(any(windows, target_os = "linux")) { &["General", "Custom Keybinds", "Default Keybinds"] } else { &["Custom Keybinds", "Default Keybinds"] };
 
+/// Voice & Video's sections: Game Overlay only where RustCord has one (Windows).
+const VOICE_SECTIONS: &[&str] = if cfg!(windows) { &["Voice", "Camera", "Streaming", "Sounds", "Soundboard", "Game Overlay", "Advanced"] } else { &["Voice", "Camera", "Streaming", "Sounds", "Soundboard", "Advanced"] };
+
 const NAV: &[(&str, &[Page])] = &[
     (
         "General",
@@ -636,7 +639,7 @@ const NAV: &[(&str, &[Page])] = &[
     (
         "Experience",
         &[
-            page(SettingsTab::VoiceVideo, "Voice & Video", "voice", &["Voice", "Camera", "Streaming", "Sounds", "Soundboard", "Advanced"]),
+            page(SettingsTab::VoiceVideo, "Voice & Video", "voice", VOICE_SECTIONS),
             page(SettingsTab::Appearance, "Appearance", "appearance", &["Theme", "UI Themes", "App Icon", "Messages", "Chat Box", "Typing Effects", "Search", "Streamer Mode"]),
             page(SettingsTab::Accessibility, "Accessibility", "accessibility", &["Text Readability", "Visual Density", "Colour & Contrast", "Reduced Motion", "Audio & Screen Reader"]),
             page(SettingsTab::System, "System", "system", SYSTEM_SECTIONS),
@@ -3333,6 +3336,106 @@ impl RustCord {
         ui.add_space(8.0);
     }
 
+    /// Voice & Video > Game Overlay (Windows): Discord's overlay settings, for
+    /// RustCord's overlay (see `overlay.rs`).
+    #[cfg(windows)]
+    fn overlay_settings(&mut self, ui: &mut Ui, t: &Theme) {
+        if let Some(v) = toggle_row(
+            ui,
+            t,
+            "Enable in-game overlay",
+            "Shows who is in your call over games in windowed or borderless mode. The overlay is a see-through window of RustCord's own: nothing is added to the game.",
+            self.voice_ui.prefs.game_overlay,
+        ) {
+            self.voice_ui.prefs.game_overlay = v;
+            self.voice_ui.changed();
+        }
+        if !self.voice_ui.prefs.game_overlay {
+            return;
+        }
+        if let Some(v) = toggle_row(ui, t, "Only show in games", "Hides the overlay while your desktop or another app is in front.", self.voice_ui.prefs.overlay_only_in_games) {
+            self.voice_ui.prefs.overlay_only_in_games = v;
+            self.voice_ui.changed();
+        }
+        self.overlay_shortcut_row(ui, t);
+        let prefs = &mut self.voice_ui.prefs;
+        let mut changed = false;
+        subheading(ui, t, "Avatar Size");
+        for (large, title) in [(true, "Large Avatars"), (false, "Small Avatars")] {
+            if radio_row(ui, t, title, "", prefs.overlay_large_avatars == large) && prefs.overlay_large_avatars != large {
+                prefs.overlay_large_avatars = large;
+                changed = true;
+            }
+        }
+        subheading(ui, t, "Display Names");
+        use crate::voice_call::OverlayNames;
+        for (names, title) in [(OverlayNames::Always, "Always"), (OverlayNames::Speaking, "Only while speaking"), (OverlayNames::Never, "Never")] {
+            if radio_row(ui, t, title, "", prefs.overlay_names == names) && prefs.overlay_names != names {
+                prefs.overlay_names = names;
+                changed = true;
+            }
+        }
+        subheading(ui, t, "Display Users");
+        for (only_speaking, title) in [(false, "Always"), (true, "Only while speaking")] {
+            if radio_row(ui, t, title, "", prefs.overlay_only_speaking == only_speaking) && prefs.overlay_only_speaking != only_speaking {
+                prefs.overlay_only_speaking = only_speaking;
+                changed = true;
+            }
+        }
+        if changed {
+            self.voice_ui.changed();
+        }
+        ui.add_space(16.0);
+        if self.voice.is_some() {
+            let label = if self.overlay.unlocked { "Lock Overlay" } else { "Unlock Overlay" };
+            if button_row(ui, t, "Overlay Position", "Unlock the overlay to drag it or use its buttons, then lock it again.", label, ButtonKind::Secondary) {
+                self.overlay.set_unlocked(!self.overlay.unlocked);
+            }
+        } else {
+            note(ui, t, "Join a voice call to move the overlay.");
+        }
+    }
+
+    /// The overlay's "Toggle overlay lock" shortcut, recorded like Push to
+    /// Talk's but as a combination (see `overlay::combo_pressed`).
+    #[cfg(windows)]
+    fn overlay_shortcut_row(&mut self, ui: &mut Ui, t: &Theme) {
+        let rec_id = egui::Id::new("settings_overlay_lock_recording");
+        let recording = ui.data(|d| d.get_temp::<bool>(rec_id).unwrap_or(false));
+        let keys = crate::overlay::shortcut_keys(self.voice_ui.prefs.overlay_lock_key, self.voice_ui.prefs.overlay_lock_mods);
+        ui.horizontal(|ui| {
+            ui.set_height(40.0);
+            ui.label(RichText::new(crate::i18n::tr("Toggle overlay lock")).font(crate::style::medium(16.0)).color(t.header_primary));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let b = if recording { primary_button(ui, t, "Press a key…") } else { secondary_button(ui, t, "Edit Keybind") };
+                if b.clicked() {
+                    ui.data_mut(|d| d.insert_temp(rec_id, !recording));
+                }
+                ui.add_space(8.0);
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for k in keys.iter().rev() {
+                    keycap(ui, t, k);
+                }
+            });
+        });
+        if recording {
+            note(ui, t, "Hold Shift, Ctrl or Alt and press a key, or press an F key.");
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(30));
+            if ui.input(|i| i.key_pressed(Key::Escape)) {
+                ui.data_mut(|d| d.insert_temp(rec_id, false));
+            } else if let Some((key, mods)) = crate::overlay::combo_pressed().filter(|(key, _)| *key != 0x1b) {
+                self.voice_ui.prefs.overlay_lock_key = key;
+                self.voice_ui.prefs.overlay_lock_mods = mods;
+                self.voice_ui.changed();
+                ui.data_mut(|d| d.insert_temp(rec_id, false));
+            }
+        } else if self.overlay.shortcut_taken {
+            note(ui, t, "Another app is already using this shortcut.");
+        } else {
+            note(ui, t, "While the overlay is on screen, RustCord takes this shortcut from other apps.");
+        }
+    }
+
     /// Voice & Video, like Discord's but only what matters: microphone and
     /// speaker (System Default follows Windows), their volumes, a mic test and
     /// the input profile. Everything applies to a call in progress at once.
@@ -3550,7 +3653,13 @@ impl RustCord {
         note(ui, t, "Control how loud sounds are for you personally.");
         web(ui, t, "Entrance Sounds", "Choose a Soundboard sound to automatically play whenever you join a voice channel.");
 
-        section(ui, t, 5, "Advanced");
+        #[cfg(windows)]
+        {
+            section(ui, t, 5, "Game Overlay");
+            self.overlay_settings(ui, t);
+        }
+
+        section(ui, t, 5 + usize::from(cfg!(windows)), "Advanced");
         note(ui, t, "Voice and video calls are end-to-end encrypted (DAVE).");
         if let Some(v) = toggle_row(
             ui,

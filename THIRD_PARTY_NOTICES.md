@@ -253,9 +253,9 @@ is granted here:
 
 - `apps/rustcord/fonts/discord-icons.ttf` and `fonts/discord-icons-src/discord_icons.json`:
   Discord's interface icons (SVG paths read from its web client).
-- `apps/rustcord/assets/add-server/`, `assets/boosts/`, `assets/server-tag/`, and
-  `assets/connections/add/` and `tile/`: Discord's artwork and its platform icons (the logos
-  are trademarks of their owners).
+- `apps/rustcord/assets/add-server/`, `assets/boosts/`, `assets/group-dm/`,
+  `assets/server-tag/`, and `assets/connections/add/` and `tile/`: Discord's artwork and its
+  platform icons (the logos are trademarks of their owners).
 - `apps/rustcord/fonts/dns/`: Discord's display-name fonts. Most are renamed builds of fonts
   under the SIL Open Font License 1.1 (their name tables credit the original designers);
   `dns17-Pricedown.otf` is a commercial Typodermic font.

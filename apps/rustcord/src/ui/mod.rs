@@ -2123,6 +2123,35 @@ pub fn paint_avatar(ui: &Ui, rect: Rect, url: Option<String>, name: &str) {
     }
 }
 
+/// Discord's pictures for a group DM without one of its own (web's
+/// DEFAULT_GROUP_DM_AVATARS, in its order): a coloured square with two
+/// people, drawn round like any avatar.
+const GROUP_DM_AVATARS: [(&str, &[u8]); 8] = [
+    ("bytes://group-dm-0.png", include_bytes!("../../assets/group-dm/0.png")),
+    ("bytes://group-dm-1.png", include_bytes!("../../assets/group-dm/1.png")),
+    ("bytes://group-dm-2.png", include_bytes!("../../assets/group-dm/2.png")),
+    ("bytes://group-dm-3.png", include_bytes!("../../assets/group-dm/3.png")),
+    ("bytes://group-dm-4.png", include_bytes!("../../assets/group-dm/4.png")),
+    ("bytes://group-dm-5.png", include_bytes!("../../assets/group-dm/5.png")),
+    ("bytes://group-dm-6.png", include_bytes!("../../assets/group-dm/6.png")),
+    ("bytes://group-dm-7.png", include_bytes!("../../assets/group-dm/7.png")),
+];
+
+/// A group DM's picture for [`paint_avatar`]: its own icon at `size` px, or
+/// else Discord's default for it, picked as Discord web picks it (by when
+/// the group was made).
+pub fn group_dm_icon(ctx: &egui::Context, c: &discord::model::Channel, size: u32) -> String {
+    match c.icon.as_deref().filter(|h| !h.is_empty()) {
+        Some(h) => format!("https://cdn.discordapp.com/channel-icons/{}/{h}.png?size={size}", c.id.0),
+        None => {
+            let (uri, bytes) = GROUP_DM_AVATARS[(c.id.timestamp_ms() % GROUP_DM_AVATARS.len() as u64) as usize];
+            // (Static bytes: kept once, a lookup after that.)
+            ctx.include_bytes(uri, bytes);
+            uri.to_owned()
+        }
+    }
+}
+
 /// Discord's name badges: "✓ OFFICIAL" for Discord's system account, "APP" for
 /// bots ("✓ APP" when verified). Nothing for normal users.
 pub fn bot_badge(ui: &mut Ui, t: &Theme, user: &discord::model::User) {
@@ -2662,5 +2691,23 @@ mod separator_tests {
         let quoted: Vec<char> = "「こんにちは」".chars().collect();
         assert_eq!(bracket_separator(&quoted, 0, false), None, "Japanese quotes stay text");
         assert_eq!(bracket_separator(&quoted, quoted.len() - 1, false), None);
+    }
+}
+
+#[cfg(test)]
+mod group_dm_icon_tests {
+    use discord::model::{channel_kind, Channel, Id};
+
+    #[test]
+    fn a_group_without_a_picture_gets_discords_default_for_its_age() {
+        let ctx = eframe::egui::Context::default();
+        // Discord web: DEFAULT_GROUP_DM_AVATARS[extractTimestamp(id) % 8].
+        // This id was made 3 ms after Discord's epoch, which is a multiple of 8.
+        let mut group = Channel { id: Id(3 << 22), kind: channel_kind::GROUP_DM, ..Default::default() };
+        assert_eq!(super::group_dm_icon(&ctx, &group, 64), "bytes://group-dm-3.png");
+        group.icon = Some(String::new());
+        assert_eq!(super::group_dm_icon(&ctx, &group, 64), "bytes://group-dm-3.png", "an empty hash is no picture");
+        group.icon = Some("abc".into());
+        assert_eq!(super::group_dm_icon(&ctx, &group, 64), format!("https://cdn.discordapp.com/channel-icons/{}/abc.png?size=64", 3u64 << 22));
     }
 }

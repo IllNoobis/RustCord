@@ -746,7 +746,11 @@ impl RustCord {
                             selected: false,
                             unread: false,
                             mentions: self.store.mentions(id),
-                            url: c.recipients.first().map(|u| u.avatar_or_default(96)),
+                            url: if c.kind == channel_kind::GROUP_DM {
+                                Some(super::group_dm_icon(ui.ctx(), c, 96))
+                            } else {
+                                c.recipients.first().map(|u| u.avatar_or_default(96))
+                            },
                             label: &acronym(&name),
                             voice: false,
                         },
@@ -1998,9 +2002,6 @@ impl RustCord {
             let name = self.store.label(c);
             let is_group = c.kind == channel_kind::GROUP_DM;
             let recipient = (c.kind == channel_kind::DM).then(|| c.recipients.first()).flatten();
-            // A group's own picture when it has one (else its initial).
-            let group_icon = c.icon.as_ref().filter(|_| recipient.is_none()).map(|h| format!("https://cdn.discordapp.com/channel-icons/{}/{h}.png?size=64", id.0));
-            let avatar = recipient.map(|u| u.avatar_or_default(64)).or(group_icon);
             let selected = self.current_channel == Some(id) && !self.friends_open;
             let unread = self.store.is_unread(id);
             let mentions = self.store.mentions(id);
@@ -2028,7 +2029,12 @@ impl RustCord {
             ui.painter().rect_filled(inner, 8.0, bg);
             let av = Rect::from_center_size(pos2(inner.left() + 24.0, inner.center().y), vec2(32.0, 32.0));
             // Animated avatars and decorations play while the row is hovered.
-            let avatar = recipient.map(|u| super::avatar_uri(u, 64, resp.hovered())).or(avatar);
+            // A group: its picture, or Discord's default one (rows on screen only).
+            let avatar = match recipient {
+                Some(u) => Some(super::avatar_uri(u, 64, resp.hovered())),
+                None if is_group && ui.is_rect_visible(av) => Some(super::group_dm_icon(ui.ctx(), c, 64)),
+                None => None,
+            };
             paint_avatar(ui, av, avatar, &name);
             if let Some(deco) = recipient.and_then(|u| super::decoration_uri(u, resp.hovered())) {
                 egui::Image::new(deco).paint_at(ui, av.expand(av.width() * 0.1));

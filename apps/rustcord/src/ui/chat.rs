@@ -815,7 +815,12 @@ impl RustCord {
                             let (r, _) = ui.allocate_exact_size(vec2(20.0, 24.0), Sense::hover());
                             let r = Rect::from_center_size(r.center(), vec2(20.0, 20.0));
                             let other = channel.recipients.first().filter(|_| is_dm);
-                            paint_avatar(ui, r, other.map(|u| u.avatar_or_default(48)), &name);
+                            let picture = match other {
+                                Some(u) => Some(u.avatar_or_default(48)),
+                                None if is_group => Some(super::group_dm_icon(ui.ctx(), &channel, 48)),
+                                None => None,
+                            };
+                            paint_avatar(ui, r, picture, &name);
                             if let Some(u) = other {
                                 super::paint_status_dot(ui, r.right_bottom() - vec2(3.0, 3.0), 3.0, self.store.dot_status(u.id), t.bg_primary);
                             }
@@ -1660,7 +1665,7 @@ impl RustCord {
                     }
                     channel_kind::GROUP_DM => {
                         let (rect, _) = ui.allocate_exact_size(vec2(80.0, 80.0), Sense::hover());
-                        paint_avatar(ui, rect, None, name);
+                        paint_avatar(ui, rect, Some(super::group_dm_icon(ui.ctx(), channel, 160)), name);
                         (name.to_string(), crate::i18n::trf("Welcome to the beginning of the {name} group.", &[("name", &name)]))
                     }
                     _ => {

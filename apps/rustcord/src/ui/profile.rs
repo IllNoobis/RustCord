@@ -3905,7 +3905,10 @@ impl RustCord {
         let mut items: Vec<(String, String, Option<String>, SwitchTo)> = Vec::new();
         for id in self.store.dm_list() {
             if let Some(c) = self.store.channels.get(&id) {
-                let avatar = (c.kind == channel_kind::DM).then(|| c.recipients.first().map(|u| u.avatar_or_default(64))).flatten();
+                let avatar = match c.kind {
+                    channel_kind::GROUP_DM => Some(super::group_dm_icon(ctx, c, 64)),
+                    _ => c.recipients.first().map(|u| u.avatar_or_default(64)),
+                };
                 items.push((self.store.label(c), "Direct Message".into(), avatar, SwitchTo::Channel(id)));
             }
         }

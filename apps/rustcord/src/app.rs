@@ -344,6 +344,8 @@ pub struct RustCord {
     pub dev_wave: Option<(Id, bool)>,
     /// The header's Threads popout: (channel, anchor, frame opened).
     pub threads_popout: Option<(Id, Pos2, u64)>,
+    /// Each channel's older threads for the Threads popout, this session.
+    pub older_threads: HashMap<Id, crate::features::OlderThreads>,
     /// The forum channel that's open: its posts, filters and New Post form.
     pub forum: crate::ui::forum::ForumState,
     /// Markdown `**bold**` is drawn semibold (600) instead of bold (700)
@@ -772,6 +774,7 @@ impl RustCord {
             relationship_busy: Default::default(),
             dev_wave: None,
             threads_popout: None,
+            older_threads: Default::default(),
             forum: Default::default(),
             markup_semibold: Default::default(),
             edited_suffix: Default::default(),
@@ -1772,6 +1775,10 @@ impl RustCord {
                     self.interaction_done(&tag["interact:".len()..], false);
                 }
             }
+            Event::Api { tag, result } if tag.starts_with(crate::features::OLDER_THREADS_TAG) => {
+                self.api_pending.remove(&tag);
+                self.older_threads_loaded(&tag, result);
+            }
             Event::Api { tag, result } => {
                 self.api_pending.remove(&tag);
                 let settings = tag == "us:settings";
@@ -1882,6 +1889,8 @@ impl RustCord {
                 }
                 // Calls don't survive a new session; Discord announces the live ones again.
                 self.calls.clear();
+                // Nor do the archived threads loaded (as in Discord web).
+                self.older_threads.clear();
                 log::info!("gateway: READY received ({} ms after start), loading account data", crate::diagnostics::ms_since_start());
                 self.store.load_ready(&d);
                 self.take_account_folds(&crate::store::entries(&d["user_guild_settings"]), true);

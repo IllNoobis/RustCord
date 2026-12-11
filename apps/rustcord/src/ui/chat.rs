@@ -990,10 +990,9 @@ impl RustCord {
             self.start_dm_call(ch);
         }
         if let Some(at) = open_threads {
-            self.threads_popout = match self.threads_popout.take() {
-                Some(_) => None,
-                None => Some((ch, at, self.ctx.cumulative_pass_nr())),
-            };
+            if self.threads_popout.take().is_none() {
+                self.open_threads_popout(ch, at);
+            }
         }
         if toggle_profile {
             self.show_dm_profile = !self.show_dm_profile;

@@ -200,6 +200,21 @@ pub struct ThreadDraft {
     pub location: &'static str,
 }
 
+/// The request tag for a channel's older threads (the channel id follows).
+pub const OLDER_THREADS_TAG: &str = "threads:older:";
+
+/// A channel's older (archived) threads, the Threads popout's last section,
+/// asked for once per channel as Discord web does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OlderThreads {
+    Loading,
+    /// The newest 25 by latest activity are in the store. `until`: while
+    /// Discord has more, the last one's latest activity (its last message
+    /// id). The list stops there, as Discord web's does, so a thread known
+    /// from elsewhere doesn't show past a gap.
+    Loaded { until: Option<Id> },
+}
+
 /// "Schedule Message → Custom…": a date and a quarter hour.
 pub struct ScheduleDraft {
     pub channel: Id,

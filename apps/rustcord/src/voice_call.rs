@@ -1363,6 +1363,7 @@ impl RustCord {
         }
         let hang = Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), vec2(32.0, 32.0));
         let resp = ui.interact(hang, egui::Id::new("voice_hangup"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        crate::ui::a11y(&resp, egui::WidgetType::Button, crate::i18n::tr("Disconnect"));
         if resp.hovered() {
             ui.painter().rect_filled(hang, 6.0, t.bg_hover);
         }
@@ -1391,7 +1392,9 @@ impl RustCord {
         let fg = if cam_on { Color32::WHITE } else if cam_ready { t.header_primary } else { t.text_muted };
         ui.painter().text(cam.center(), Align2::CENTER_CENTER, crate::camera::CAMERA, icon_font(18.0), fg);
         let tip = if cam_on { "Turn Off Camera" } else if self.camera.pending { "Starting your camera…" } else if cam_ready { "Turn On Camera" } else { "Turn On Camera (once you're connected)" };
-        let camera_clicked = cr.on_hover_text(crate::i18n::tr(tip)).clicked() && cam_ready;
+        let tip = crate::i18n::tr(tip);
+        crate::ui::a11y(&cr, egui::WidgetType::Button, tip);
+        let camera_clicked = cr.on_hover_text(tip).clicked() && cam_ready;
         let live = self.go_live.is_some();
         let can_share = live || self.can_go_live();
         let share = Rect::from_min_size(pos2(cam.right() + 8.0, row.top()), vec2(w, 32.0));
@@ -1402,9 +1405,13 @@ impl RustCord {
         let fg = if live { Color32::WHITE } else if can_share { t.header_primary } else { t.text_muted };
         ui.painter().text(share.center(), Align2::CENTER_CENTER, crate::golive::SCREEN, icon_font(18.0), fg);
         let tip = if live { "Stop Streaming" } else if can_share { "Share Your Screen" } else { "Share Your Screen (once you're connected)" };
-        let share_clicked = sr.on_hover_text(crate::i18n::tr(tip)).clicked();
+        // (Named after what it does now: "Stop Streaming" while live.)
+        let tip = crate::i18n::tr(tip);
+        crate::ui::a11y(&sr, egui::WidgetType::Button, tip);
+        let share_clicked = sr.on_hover_text(tip).clicked();
         let sb = Rect::from_min_size(pos2(share.right() + 8.0, row.top()), vec2(w, 32.0));
         let br = ui.interact(sb, egui::Id::new("voice_panel_soundboard"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        crate::ui::a11y(&br, egui::WidgetType::Button, crate::i18n::tr("Open Soundboard"));
         let sb_open = self.soundboard_open();
         ui.painter().rect_filled(sb, 8.0, crate::ui::soundboard::button_fill(sb_open, br.hovered(), t));
         ui.painter().rect_stroke(sb, 8.0, Stroke::new(1.0_f32, rgba(151, 151, 159, 10)));

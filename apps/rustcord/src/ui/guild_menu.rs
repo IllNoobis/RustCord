@@ -1077,6 +1077,7 @@ fn sub_row(ui: &mut Ui, t: &Theme, glyph: Option<&str>, label: &str, sub: &str, 
     let (label, sub) = (crate::i18n::tr(label), crate::i18n::tr(sub));
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), if enabled { Sense::click() } else { Sense::hover() });
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    super::a11y(&resp, egui::WidgetType::Button, label);
     let hovered = enabled && resp.hovered();
     if hovered {
         ui.painter().rect_filled(r, 4.0, t.bg_hover);

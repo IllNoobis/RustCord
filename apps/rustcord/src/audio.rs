@@ -122,6 +122,29 @@ impl Source for OpusSource {
     }
 }
 
+/// A voice message's `waveform` (base64 loudness bytes) as `bars` heights from 0 to 1, the
+/// way Discord draws it: each bar is the average of its stretch, and a waveform with fewer
+/// values than bars leaves the last bars empty.
+pub fn waveform_bars(waveform: &str, bars: usize) -> Vec<f32> {
+    use base64::Engine;
+    let levels = base64::engine::general_purpose::STANDARD.decode(waveform).unwrap_or_default();
+    if levels.len() <= bars {
+        let mut heights: Vec<f32> = levels.iter().map(|&l| f32::from(l) / 255.0).collect();
+        heights.resize(bars, 0.0);
+        return heights;
+    }
+    let per_bar = levels.len() as f64 / bars as f64;
+    let mut from = 0;
+    (1..=bars)
+        .map(|i| {
+            let to = ((i as f64 * per_bar).round() as usize).min(levels.len());
+            let stretch = &levels[from..to];
+            from = to;
+            stretch.iter().map(|&l| f32::from(l)).sum::<f32>() / (stretch.len().max(1) as f32 * 255.0)
+        })
+        .collect()
+}
+
 pub struct Playing {
     pub url: String,
     sink: Sink,
@@ -136,6 +159,8 @@ pub struct AudioPlayer {
     pub cache: HashMap<String, Arc<[u8]>>,
     /// URL RustCord is downloading in order to play it.
     pub waiting_for: Option<String>,
+    /// Where to begin a track whose waveform was clicked before it was playing.
+    pub start_at: Option<(String, f32)>,
     pub muted: bool,
     /// Discord's own sounds by their name in Discord's client ("user_join"…),
     /// downloaded from Discord once and kept in the cache folder.
@@ -337,6 +362,9 @@ impl AudioPlayer {
             sink,
             duration,
         });
+        if let Some((_, fraction)) = self.start_at.take().filter(|(u, _)| u == url) {
+            self.seek(url, fraction);
+        }
         Ok(())
     }
 
@@ -530,6 +558,17 @@ pub fn fmt_time(d: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_waveform_is_drawn_with_as_many_bars_as_fit() {
+        // base64 of [0, 255, 51, 102]
+        assert_eq!(waveform_bars("AP8zZg==", 4), [0.0, 1.0, 0.2, 0.4]);
+        assert_eq!(waveform_bars("AP8zZg==", 2), [0.5, 0.3], "the average of each stretch");
+        assert_eq!(waveform_bars("AP8zZg==", 3), [0.0, 0.6, 0.4], "stretches split where Discord splits them");
+        assert_eq!(waveform_bars("AP8zZg==", 6), [0.0, 1.0, 0.2, 0.4, 0.0, 0.0], "a short waveform ends early");
+        assert_eq!(waveform_bars("not base64!", 3), [0.0; 3]);
+        assert_eq!(waveform_bars("", 3), [0.0; 3]);
+    }
 
     #[test]
     fn sounds_play_as_loud_as_in_discord() {

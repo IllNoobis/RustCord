@@ -3394,27 +3394,15 @@ impl RustCord {
         // Mic test: your voice as others get it (processing and send gate
         // applied), played back on the speaker above.
         ui.add_space(22.0);
-        if self.voice_ui.mic_test.as_ref().is_some_and(|m| !m.is_running() && m.error().is_none()) {
-            self.voice_ui.mic_test = None;
-        }
-        let testing = self.voice_ui.mic_test.as_ref().is_some_and(|m| m.is_running());
+        let testing = self.voice_ui.mic_testing();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 14.0;
             let b = ui.add(Button::new(RichText::new(crate::i18n::tr(if testing { "Stop Testing" } else { "Mic Test" })).size(14.0).color(Color32::WHITE)).fill(t.accent).rounding(8.0).min_size(vec2(112.0, 36.0)));
             if b.clicked() {
-                self.voice_ui.mic_test = if testing { None } else { Some(voice::MicTest::start()) };
-                self.voice_ui.meter = -100.0;
+                self.voice_ui.toggle_mic_test();
             }
-            let level = self.voice_ui.mic_test.as_ref().filter(|m| m.is_running()).map(|m| m.level_db());
-            // Rise at once, fall back gently (40 dB/s).
-            let dt = ui.input(|i| i.stable_dt).min(0.1);
-            let meter = &mut self.voice_ui.meter;
-            *meter = match level {
-                Some(l) if l >= *meter => l,
-                Some(l) => (*meter - 40.0 * dt).max(l),
-                None => -100.0,
-            };
-            mic_meter(ui, if testing { *meter } else { -100.0 }, self.voice_ui.prefs.input_sensitivity, ui.available_width());
+            let meter = self.voice_ui.test_meter(ui.input(|i| i.stable_dt));
+            mic_meter(ui, if testing { meter } else { -100.0 }, self.voice_ui.prefs.input_sensitivity, ui.available_width());
             if testing {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
             }
@@ -3650,7 +3638,7 @@ fn volume_slider(ui: &mut Ui, t: &Theme, value: &mut f32, max: f32, width: f32) 
 
 /// The mic test meter: thin ticks lit up to the level, dim below the level
 /// at which RustCord starts sending, bright above it.
-fn mic_meter(ui: &mut Ui, level_db: f32, threshold_db: f32, width: f32) {
+pub fn mic_meter(ui: &mut Ui, level_db: f32, threshold_db: f32, width: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(width.max(60.0), 32.0), Sense::hover());
     let norm = |db: f32| ((db + 70.0) / 60.0).clamp(0.0, 1.0);
     let (level, gate) = (norm(level_db), norm(threshold_db));

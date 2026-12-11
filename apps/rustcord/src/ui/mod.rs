@@ -27,6 +27,7 @@ mod popups;
 pub mod process_viewer;
 mod profile;
 pub use profile::ProfileMore;
+pub use settings::mic_meter;
 mod profile_effect;
 mod profile_theme;
 mod server;

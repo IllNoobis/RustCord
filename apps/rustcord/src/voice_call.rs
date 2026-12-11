@@ -32,6 +32,11 @@ const VOICE_RED: Color32 = Color32::from_rgb(0xf2, 0x3f, 0x43);
 pub const SIGNAL: &str = "\u{EC3B}";
 pub const HANG_UP: &str = "\u{E778}";
 pub const WAVEFORM: &str = "\u{F61F}";
+/// Where the Noise Suppression popout keeps whether it's open.
+const NOISE_POPOUT: &str = "noise_suppression_popout";
+/// Discord's Noise Suppression popout text, without its Krisp.
+const NOISE_TEXT: &str =
+    "Enable noise suppression! Make some noise—like clapping your hands—while speaking. Your friends will hear nothing but your beautiful voice.";
 pub const LOCK: &str = "\u{E72E}";
 
 /// Joining: how long Discord gets to give you a working call.
@@ -354,6 +359,9 @@ pub struct VoiceUi {
     pub mic_test: Option<voice::MicTest>,
     /// The mic test meter as drawn (dBFS; falls back smoothly).
     pub meter: f32,
+    /// The Noise Suppression popover's mic test deafened you in the call
+    /// (as Discord's does); stopping it undeafens you.
+    pub test_deafened: bool,
     /// The open voice menu (mic / headphone chevrons, call bar, someone's right-click).
     pub menu: Option<crate::ui::voice_menu::VoiceMenu>,
     /// Frame the call view's control bar was last drawn (its menus close with it).
@@ -368,7 +376,7 @@ impl VoiceUi {
     /// Saved preferences, applied to the voice engine at once.
     pub fn load() -> Self {
         let prefs = Self::path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        let ui = Self { prefs, devices: None, listed_at: None, listing: None, mic_test: None, meter: -100.0, menu: None, menu_drawn: 0 };
+        let ui = Self { prefs, devices: None, listed_at: None, listing: None, mic_test: None, meter: -100.0, test_deafened: false, menu: None, menu_drawn: 0 };
         ui.apply();
         ui
     }
@@ -379,6 +387,33 @@ impl VoiceUi {
         voice::set_video_hardware_acceleration(self.prefs.video_hardware_acceleration);
         // (Push to Talk without a key yet would mute you for good: voice activity until one is set.)
         crate::hotkey::set_push_to_talk((self.prefs.push_to_talk && self.prefs.ptt_key != 0).then_some(self.prefs.ptt_key));
+    }
+
+    /// Whether the mic test is running. One that stopped by itself (its idle
+    /// stop) is dropped; one that failed is kept, for its error.
+    pub fn mic_testing(&mut self) -> bool {
+        if self.mic_test.as_ref().is_some_and(|m| !m.is_running() && m.error().is_none()) {
+            self.mic_test = None;
+        }
+        self.mic_test.as_ref().is_some_and(|m| m.is_running())
+    }
+
+    /// Start or stop the mic test.
+    pub fn toggle_mic_test(&mut self) {
+        self.mic_test = if self.mic_testing() { None } else { Some(voice::MicTest::start()) };
+        self.meter = -100.0;
+    }
+
+    /// The mic test's meter as drawn this frame (dBFS, -100 while not
+    /// testing): it rises at once and falls back gently (40 dB/s).
+    pub fn test_meter(&mut self, dt: f32) -> f32 {
+        let level = self.mic_test.as_ref().filter(|m| m.is_running()).map(|m| m.level_db());
+        self.meter = match level {
+            Some(l) if l >= self.meter => l,
+            Some(l) => (self.meter - 40.0 * dt.min(0.1)).max(l),
+            None => -100.0,
+        };
+        self.meter
     }
 
     /// Apply and save.
@@ -904,7 +939,119 @@ impl RustCord {
         self.select_channel(Some(channel));
     }
 
+    /// Discord's Noise Suppression popout over Voice Connected's waveform
+    /// button (web's NOISE_CANCELLATION_POPOUT): 244 px wide, 16 px in, 8 px
+    /// apart: the switch (RustCord's Voice Isolation), what it does, the mic
+    /// test, and what powers it. Discord's text, without its Krisp: RustCord
+    /// suppresses noise with RNNoise. Closes on a click outside or Esc.
+    fn noise_suppression_popout(&mut self, ctx: &egui::Context, button: Rect) {
+        let t = self.theme.clone();
+        let strong = FontId::new(14.0, egui::FontFamily::Name(crate::style::BOLD.into()));
+        let mut on = self.voice_ui.prefs.voice_isolation;
+        // Like Discord's, a test in the call deafens you. Undeafening ends
+        // the test; a test that ends by itself undeafens you.
+        let mut testing = self.voice_ui.mic_testing();
+        if self.voice_ui.test_deafened && !(testing && self.self_deaf) {
+            if testing {
+                self.voice_ui.mic_test = None;
+                testing = false;
+            }
+            self.end_test_deafen();
+        }
+        let mut toggle_test = false;
+        let area = egui::Area::new(egui::Id::new(NOISE_POPOUT))
+            .order(Order::Foreground)
+            .pivot(Align2::CENTER_BOTTOM)
+            .fixed_pos(button.center_top() - vec2(0.0, 8.0))
+            .constrain(true)
+            .show(ctx, |ui| {
+                let shadow = egui::epaint::Shadow { offset: vec2(0.0, 4.0), blur: 12.0, spread: 0.0, color: Color32::from_black_alpha(80) };
+                Frame::none().fill(t.bg_floating).rounding(4.0).stroke(Stroke::new(1.0_f32, t.border_subtle)).shadow(shadow).inner_margin(Margin::same(16.0)).show(ui, |ui| {
+                    ui.set_width(244.0 - 32.0);
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(crate::i18n::tr("Noise Suppression")).font(crate::style::medium(16.0)).color(t.header_primary));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| crate::ui::toggle_switch(ui, &mut on, &t));
+                    });
+                    ui.label(RichText::new(crate::i18n::tr(NOISE_TEXT)).size(14.0).color(t.text_normal));
+                    ui.label(RichText::new(crate::i18n::tr("Mic Test")).font(strong.clone()).color(t.header_primary));
+                    ui.horizontal(|ui| {
+                        let label = crate::i18n::tr(if testing { "Stop" } else { "Test" });
+                        let b = egui::Button::new(RichText::new(label).font(crate::style::medium(14.0)).color(t.header_primary))
+                            .fill(crate::style::overlay(0.12))
+                            .rounding(8.0)
+                            .min_size(vec2(60.0, 32.0));
+                        let mut r = ui.add(b).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if !testing && self.voice.is_some() {
+                            r = r.on_hover_text(crate::i18n::tr("You'll be muted and deafened in your voice session during Mic Testing."));
+                        }
+                        toggle_test = r.clicked();
+                        let meter = self.voice_ui.test_meter(ui.input(|i| i.stable_dt));
+                        crate::ui::mic_meter(ui, meter, self.voice_ui.prefs.input_sensitivity, ui.available_width());
+                    });
+                    if let Some(e) = self.voice_ui.mic_test.as_ref().and_then(|m| m.error()) {
+                        ui.label(RichText::new(crate::i18n::tr(e)).size(12.0).color(t.danger));
+                    }
+                    ui.label(RichText::new(crate::i18n::tr("Powered by")).font(strong.clone()).color(t.header_primary));
+                    ui.label(RichText::new("RNNoise").size(14.0).color(t.text_normal));
+                });
+            });
+        if testing {
+            ctx.request_repaint_after(Duration::from_millis(33));
+        }
+        if on != self.voice_ui.prefs.voice_isolation {
+            self.voice_ui.set_voice_isolation(on);
+        }
+        if toggle_test {
+            if testing {
+                self.stop_popout_mic_test();
+            } else {
+                if self.voice.is_some() && !self.self_deaf {
+                    self.toggle_self_deaf();
+                    self.voice_ui.test_deafened = true;
+                }
+                self.voice_ui.toggle_mic_test();
+            }
+        }
+        // (A click on the button itself toggles it there.)
+        let on_button = ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p| button.contains(p));
+        if (area.response.clicked_elsewhere() && !on_button) || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.close_noise_popout();
+        }
+    }
+
+    /// Whether the Noise Suppression popout is open.
+    fn noise_popout_open(&self) -> bool {
+        self.ctx.data(|d| d.get_temp::<bool>(egui::Id::new(NOISE_POPOUT)).unwrap_or(false))
+    }
+
+    /// Close the Noise Suppression popout; its mic test stops with it.
+    fn close_noise_popout(&mut self) {
+        self.ctx.data_mut(|d| d.remove::<bool>(egui::Id::new(NOISE_POPOUT)));
+        self.stop_popout_mic_test();
+    }
+
+    /// Stop the popout's mic test, undeafening you if it deafened you.
+    fn stop_popout_mic_test(&mut self) {
+        self.voice_ui.mic_test = None;
+        self.end_test_deafen();
+    }
+
+    /// Undeafen you if the popout's mic test deafened you (and you still are).
+    fn end_test_deafen(&mut self) {
+        if std::mem::take(&mut self.voice_ui.test_deafened) && self.voice.is_some() && self.self_deaf {
+            self.toggle_self_deaf();
+        }
+    }
+
     pub fn leave_voice(&mut self) {
+        // The Noise Suppression popout and its mic test go with the call
+        // (you stay deafened if the test deafened you, as in Discord).
+        if self.noise_popout_open() || self.voice_ui.test_deafened {
+            self.ctx.data_mut(|d| d.remove::<bool>(egui::Id::new(NOISE_POPOUT)));
+            self.voice_ui.mic_test = None;
+            self.voice_ui.test_deafened = false;
+        }
         self.ring_when_connected = None;
         self.camera_when_connected = None;
         self.end_streams();
@@ -1357,9 +1504,19 @@ impl RustCord {
         if !iso_on {
             ui.painter().line_segment([iso.center() + vec2(-8.0, -8.0), iso.center() + vec2(8.0, 8.0)], Stroke::new(2.0_f32, ic));
         }
-        let tip = if iso_on { "Voice Isolation: on (click for Studio, no processing)" } else { "Voice Isolation: off (click to cut background noise)" };
-        if iresp.on_hover_text(tip).clicked() {
-            self.voice_ui.set_voice_isolation(!iso_on);
+        // Discord's Noise Suppression popout (no tooltip while it's open).
+        let popout = self.noise_popout_open();
+        crate::ui::a11y(&iresp, egui::WidgetType::Button, crate::i18n::tr("Noise Suppression"));
+        let iresp = if popout { iresp } else { iresp.on_hover_text(crate::i18n::tr("Noise Suppression")) };
+        if iresp.clicked() {
+            if popout {
+                self.close_noise_popout();
+            } else {
+                self.ctx.data_mut(|d| d.insert_temp(egui::Id::new(NOISE_POPOUT), true));
+            }
+        }
+        if self.noise_popout_open() {
+            self.noise_suppression_popout(ui.ctx(), iso);
         }
         let hang = Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), vec2(32.0, 32.0));
         let resp = ui.interact(hang, egui::Id::new("voice_hangup"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);

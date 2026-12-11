@@ -23,40 +23,41 @@ use serde_json::{json, Value};
 
 const BRAND: Color32 = Color32::from_rgb(0x58, 0x65, 0xf2);
 
-/// Discord's interface languages.
-const LOCALES: &[(&str, &str)] = &[
-    ("id", "Bahasa Indonesia"),
-    ("da", "Dansk"),
-    ("de", "Deutsch"),
-    ("en-GB", "English, UK"),
-    ("en-US", "English, USA"),
-    ("es-ES", "Español"),
-    ("es-419", "Español, LATAM"),
-    ("fr", "Français"),
-    ("hr", "Hrvatski"),
-    ("it", "Italiano"),
-    ("lt", "Lietuviškai"),
-    ("hu", "Magyar"),
-    ("nl", "Nederlands"),
-    ("no", "Norsk"),
-    ("pl", "Polski"),
-    ("pt-BR", "Português do Brasil"),
-    ("ro", "Română"),
-    ("fi", "Suomi"),
-    ("sv-SE", "Svenska"),
-    ("vi", "Tiếng Việt"),
-    ("tr", "Türkçe"),
-    ("cs", "Čeština"),
-    ("el", "Ελληνικά"),
-    ("bg", "български"),
-    ("ru", "Русский"),
-    ("uk", "Українська"),
-    ("hi", "हिन्दी"),
-    ("th", "ไทย"),
-    ("zh-CN", "中文"),
-    ("ja", "日本語"),
-    ("zh-TW", "繁體中文"),
-    ("ko", "한국어"),
+/// Discord's interface languages: locale, flag (a pair of regional
+/// indicators; Mexico's stands for Latin American Spanish) and name.
+const LOCALES: &[(&str, &str, &str)] = &[
+    ("id", "\u{1F1EE}\u{1F1E9}", "Bahasa Indonesia"),
+    ("da", "\u{1F1E9}\u{1F1F0}", "Dansk"),
+    ("de", "\u{1F1E9}\u{1F1EA}", "Deutsch"),
+    ("en-GB", "\u{1F1EC}\u{1F1E7}", "English, UK"),
+    ("en-US", "\u{1F1FA}\u{1F1F8}", "English, USA"),
+    ("es-ES", "\u{1F1EA}\u{1F1F8}", "Español"),
+    ("es-419", "\u{1F1F2}\u{1F1FD}", "Español, LATAM"),
+    ("fr", "\u{1F1EB}\u{1F1F7}", "Français"),
+    ("hr", "\u{1F1ED}\u{1F1F7}", "Hrvatski"),
+    ("it", "\u{1F1EE}\u{1F1F9}", "Italiano"),
+    ("lt", "\u{1F1F1}\u{1F1F9}", "Lietuviškai"),
+    ("hu", "\u{1F1ED}\u{1F1FA}", "Magyar"),
+    ("nl", "\u{1F1F3}\u{1F1F1}", "Nederlands"),
+    ("no", "\u{1F1F3}\u{1F1F4}", "Norsk"),
+    ("pl", "\u{1F1F5}\u{1F1F1}", "Polski"),
+    ("pt-BR", "\u{1F1E7}\u{1F1F7}", "Português do Brasil"),
+    ("ro", "\u{1F1F7}\u{1F1F4}", "Română"),
+    ("fi", "\u{1F1EB}\u{1F1EE}", "Suomi"),
+    ("sv-SE", "\u{1F1F8}\u{1F1EA}", "Svenska"),
+    ("vi", "\u{1F1FB}\u{1F1F3}", "Tiếng Việt"),
+    ("tr", "\u{1F1F9}\u{1F1F7}", "Türkçe"),
+    ("cs", "\u{1F1E8}\u{1F1FF}", "Čeština"),
+    ("el", "\u{1F1EC}\u{1F1F7}", "Ελληνικά"),
+    ("bg", "\u{1F1E7}\u{1F1EC}", "български"),
+    ("ru", "\u{1F1F7}\u{1F1FA}", "Русский"),
+    ("uk", "\u{1F1FA}\u{1F1E6}", "Українська"),
+    ("hi", "\u{1F1EE}\u{1F1F3}", "हिन्दी"),
+    ("th", "\u{1F1F9}\u{1F1ED}", "ไทย"),
+    ("zh-CN", "\u{1F1E8}\u{1F1F3}", "中文"),
+    ("ja", "\u{1F1EF}\u{1F1F5}", "日本語"),
+    ("zh-TW", "\u{1F1F9}\u{1F1FC}", "繁體中文"),
+    ("ko", "\u{1F1F0}\u{1F1F7}", "한국어"),
 ];
 
 fn value_text(v: &SettingValue) -> String {
@@ -2864,13 +2865,22 @@ impl RustCord {
         note(ui, t, "Choose the language Discord uses for your account, in its official apps and emails. RustCord's own menus and settings follow it too.");
         if self.settings_ready(ui, t) {
             let current = self.setting_value("locale").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| "en-US".into());
-            let label = LOCALES.iter().find(|(k, _)| *k == current).map(|(_, l)| *l).unwrap_or(current.as_str()).to_string();
+            let (flag, label) = LOCALES.iter().find(|(k, ..)| *k == current).map_or(("", current.as_str()), |(_, f, l)| (*f, *l));
+            let (flag, label) = (flag.to_string(), label.to_string());
             let mut pick = None;
             ui.scope(|ui| {
                 ui.spacing_mut().button_padding = vec2(12.0, 10.0);
-                crate::ui::select::Select::from_id_salt("settings_locale").width(ui.available_width()).selected_text(RichText::new(label).size(16.0)).show_ui(ui, |ui| {
-                    for (k, l) in LOCALES {
-                        if crate::ui::select::option(ui, *k == current, *l).clicked() {
+                let mut select = crate::ui::select::Select::from_id_salt("settings_locale")
+                    .width(ui.available_width())
+                    // Taller than other selects: 32 languages.
+                    .height(8.5 * 40.0)
+                    .selected_text(RichText::new(label).size(16.0));
+                if !flag.is_empty() {
+                    select = select.selected_emoji(&flag);
+                }
+                select.show_ui(ui, |ui| {
+                    for (k, f, l) in LOCALES {
+                        if crate::ui::select::option_emoji(ui, *k == current, f, *l).clicked() {
                             pick = Some(k.to_string());
                         }
                     }
